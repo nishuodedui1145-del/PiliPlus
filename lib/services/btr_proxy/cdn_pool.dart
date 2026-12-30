@@ -1247,13 +1247,16 @@ class CdnPool {
 
   /// 记录节点请求成功与瞬时速度
   void success(String url, double bps) {
-    final currentBps = _health[url]?.bps ?? 0.0;
-    final newBps = currentBps > 0 ? (currentBps * 0.65 + bps * 0.35) : bps;
-    _health.putIfAbsent(url, CdnNodeHealth.new)
+    final h = _health.putIfAbsent(url, CdnNodeHealth.new)
       ..failures = 0
       ..blockedUntil = 0
-      ..lastSuccessAt = DateTime.now().millisecondsSinceEpoch
-      ..bps = newBps;
+      ..lastSuccessAt = DateTime.now().millisecondsSinceEpoch;
+    // 仅元数据探测（如 HEAD）传 bps <= 0 时只刷新健康状态，不污染测速值、不计入低速熔断
+    if (bps <= 0) return;
+
+    final currentBps = h.bps;
+    final newBps = currentBps > 0 ? (currentBps * 0.65 + bps * 0.35) : bps;
+    h.bps = newBps;
 
     // 若当前为粘性节点，更新衰减统计并检查熔断
     final sticky = _stickyUrl;

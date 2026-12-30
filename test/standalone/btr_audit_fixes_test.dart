@@ -1,0 +1,400 @@
+// BTR 深度审计修复回归测试
+//
+// 覆盖本次审计修复的 6 项核心行为：
+// 1. CdnPool.success(url, 0.0) 不稀释已有测速值，也不计入粘性低速熔断；
+// 2. CdnRacer.reset() 会递增代际，使旧在途 raceThroughput() 无法覆写新缓存；
+// 3. CdnRacer.raceThroughput() 预算到期后不会继续派发幽灵探测请求；
+// 4. MultiRangeDownloader.probeHead 在 preferredGroup == CdnGroup.overseas 时不会探测大陆节点；
+// 5. BtrProxyServer 在 probeHead 遇到 RangeNotSupportedException（上游返回 200 OK）时降级为透传而非 302，且二次请求直接透传不再重复探测；
+// 6. _fetchPrimerByte 在上游忽略 Range 返回 200 OK 大响应体时不缓冲 OOM，安全让路 302。
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'btr/cdn_pool.dart';
+import 'btr/cdn_racer.dart';
+import 'btr/multi_range_downloader.dart';
+import 'btr/proxy_server.dart';
+import 'btr/range_core.dart';
+
+class _GroupRecordingHttpOverrides extends HttpOverrides {
+  final Set<String> seenHosts = {};
+  final Uint8List payload;
+
+  _GroupRecordingHttpOverrides(this.payload);
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    return _FakeHttpClient(this);
+  }
+}
+
+class _FakeHttpClient implements HttpClient {
+  final _GroupRecordingHttpOverrides parent;
+  _FakeHttpClient(this.parent);
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    parent.seenHosts.add(url.host.toLowerCase());
+    return _FakeHttpClientRequest(url, parent.payload);
+  }
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) => getUrl(url);
+
+  @override
+  noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeHttpClientRequest implements HttpClientRequest {
+  final Uri uri;
+  final Uint8List payload;
+  final _headers = _FakeHttpHeaders();
+
+  _FakeHttpClientRequest(this.uri, this.payload);
+
+  @override
+  HttpHeaders get headers => _headers;
+
+  @override
+  bool followRedirects = true;
+
+  @override
+  int maxRedirects = 5;
+
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) {}
+
+  @override
+  Future<HttpClientResponse> close() async {
+    final range = RangeCore.parseRangeHeader(
+      _headers.value(HttpHeaders.rangeHeader),
+    );
+    final start = range?.start ?? 0;
+    final end = (range?.end ?? (payload.length - 1)).clamp(0, payload.length - 1);
+    final slice = payload.sublist(start, end + 1);
+    return _FakeHttpClientResponse(
+      statusCode: HttpStatus.partialContent,
+      contentRange: 'bytes $start-$end/${payload.length}',
+      body: slice,
+    );
+  }
+
+  @override
+  noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeHttpHeaders implements HttpHeaders {
+  final Map<String, String> _map = {};
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {
+    _map[name.toLowerCase()] = value.toString();
+  }
+
+  @override
+  String? value(String name) => _map[name.toLowerCase()];
+
+  @override
+  noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeHttpClientResponse extends Stream<List<int>>
+    implements HttpClientResponse {
+  @override
+  final int statusCode;
+  @override
+  String get reasonPhrase => 'Partial Content';
+  final Uint8List body;
+  final _headers = _FakeHttpHeaders();
+
+  _FakeHttpClientResponse({
+    required this.statusCode,
+    required String contentRange,
+    required this.body,
+  }) {
+    _headers.set(HttpHeaders.contentRangeHeader, contentRange);
+    _headers.set(HttpHeaders.contentLengthHeader, body.length);
+  }
+
+  @override
+  HttpHeaders get headers => _headers;
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    return Stream<List<int>>.value(body).listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
+
+  @override
+  noSuchMethod(Invocation invocation) => null;
+}
+
+void main() {
+  group('BTR 审计修复回归测试', () {
+    test('1. CdnPool.success(url, 0.0) 保留历史速率且不触发粘性低速计数', () {
+      const url = 'https://upos-sz-mirroraliov.bilivideo.com/upgcxcode/1.m4s?bw=4000000';
+      final pool = CdnPool(
+        originalUrls: const [url],
+        preferredGroup: CdnGroup.overseas,
+      );
+
+      const initialBps = 2.5 * 1024 * 1024;
+      pool.success(url, initialBps);
+      pool.setStickyUrl(url);
+      expect(pool.getSpeed(url), closeTo(initialBps, 1.0));
+      expect(pool.stickyLowSpeedStrikes, 0);
+
+      // 连续 3 次元数据探测成功（bps == 0）
+      pool
+        ..success(url, 0.0)
+        ..success(url, 0.0)
+        ..success(url, 0.0);
+
+      expect(pool.getSpeed(url), closeTo(initialBps, 1.0));
+      expect(pool.stickyLowSpeedStrikes, 0);
+      expect(pool.stickyUrl, url);
+    });
+
+    test('2. CdnRacer.reset() 递增代际后，旧在途竞速结果不得覆写新缓存', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      final chunk = Uint8List.fromList(List.filled(16 * 1024, 0x41));
+      server.listen((req) async {
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes 0-65535/65536',
+        );
+        for (var i = 0; i < 4; i++) {
+          req.response.add(chunk);
+          await req.response.flush();
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
+        await req.response.close();
+      });
+
+      final racer = CdnRacer(
+        maxCandidates: 1,
+        probeBudgetMs: 1000,
+        maxParallel: 1,
+      );
+      addTearDown(racer.reset);
+
+      final host = '127.0.0.1:${server.port}';
+      final raceFuture = racer.raceThroughput(
+        candidates: [host],
+        sampleUrl: 'http://$host/video.m4s',
+        group: 'overseas',
+      );
+
+      // 竞速过程中切视频 reset 并写入新视频缓存
+      await Future.delayed(const Duration(milliseconds: 30));
+      racer.reset();
+      final newWinner = CdnRaceResult(
+        host: 'new-video.bilivideo.com',
+        bytesPerSec: 9.0 * 1024 * 1024,
+        measuredAtMs: DateTime.now().millisecondsSinceEpoch,
+        candidateCount: 1,
+        group: 'overseas',
+      );
+      racer.cached = newWinner;
+
+      final staleResult = await raceFuture;
+      expect(staleResult, isNull);
+      expect(racer.cached?.host, 'new-video.bilivideo.com');
+    });
+
+    test('3. CdnRacer 预算到期后不再派发幽灵探测请求', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      var requestCount = 0;
+      server.listen((req) async {
+        requestCount++;
+        // 故意挂起超过 probeBudgetMs
+        await Future.delayed(const Duration(milliseconds: 450));
+        try {
+          req.response.statusCode = HttpStatus.partialContent;
+          req.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes 0-65535/65536',
+          );
+          req.response.add(Uint8List(64 * 1024));
+          await req.response.close();
+        } catch (_) {}
+      });
+
+      final racer = CdnRacer(
+        maxCandidates: 4,
+        probeBudgetMs: 180,
+        maxParallel: 1,
+      );
+      addTearDown(racer.reset);
+
+      final host = '127.0.0.1:${server.port}';
+      final res = await racer.raceThroughput(
+        candidates: [host, host, host, host],
+        sampleUrl: 'http://$host/video.m4s',
+        group: 'overseas',
+      );
+      expect(res, isNull);
+      final countAtBudgetEnd = requestCount;
+      expect(countAtBudgetEnd, 1);
+
+      // 等挂起请求返回后确认没有继续调度第 2/3/4 个候选
+      await Future.delayed(const Duration(milliseconds: 400));
+      expect(requestCount, countAtBudgetEnd);
+    });
+
+    test('4. probeHead 在手选海外组时不会探测大陆节点', () async {
+      final payload = Uint8List.fromList(List.filled(64 * 1024, 0x55));
+      final fakeOverrides = _GroupRecordingHttpOverrides(payload);
+      final downloader = MultiRangeDownloader(
+        concurrency: 4,
+        httpClient: _FakeHttpClient(fakeOverrides),
+      );
+      final pool = CdnPool(
+        originalUrls: const [
+          'https://upos-sz-mirroraliov.bilivideo.com/upgcxcode/test.m4s?bw=4000000',
+        ],
+        preferredGroup: CdnGroup.overseas,
+      );
+
+      final res = await downloader.probeHead(
+        start: 0,
+        end: payload.length - 1,
+        pool: pool,
+        token: CancellationToken(),
+      );
+      expect(res.headBytes.length, payload.length);
+      expect(fakeOverrides.seenHosts, isNotEmpty);
+      for (final h in fakeOverrides.seenHosts) {
+        expect(
+          RangeCore.mainlandHosts.contains(h),
+          isFalse,
+          reason: '手选海外组时不应探测大陆节点: $h',
+        );
+      }
+    });
+
+    test('5. probeHead 遇到上游 200 OK（忽略 Range）时降级透传而非 302', () async {
+      final payload = Uint8List.fromList(
+        List.generate(8 * 1024, (i) => (i * 7 + 3) & 0xFF),
+      );
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => upstream.close(force: true));
+
+      var upstreamHits = 0;
+      upstream.listen((req) async {
+        upstreamHits++;
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.set(HttpHeaders.contentLengthHeader, payload.length);
+        req.response.add(payload);
+        await req.response.close();
+      });
+
+      final server = BtrProxyServer.instance;
+      server.resetForNewVideo();
+      server.cdnRaceEnabled = false;
+      await server.ensureStarted();
+      addTearDown(() => server.stop(force: true));
+
+      final targetUrl = 'http://127.0.0.1:${upstream.port}/no_range.m4s';
+      final proxyUrl = server.buildProxyUrl(targetUrl, threads: 4, kind: 'video');
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+
+      // 第 1 次请求：probeHead 抛出 RangeNotSupportedException 后必须降级透传返回 200
+      final req1 = await client.getUrl(Uri.parse(proxyUrl));
+      req1.followRedirects = false;
+      req1.headers.set(HttpHeaders.rangeHeader, 'bytes=0-${payload.length - 1}');
+      final resp1 = await req1.close();
+      final body1 = await resp1.fold<BytesBuilder>(
+        BytesBuilder(),
+        (b, d) => b..add(d),
+      );
+      expect(resp1.statusCode, HttpStatus.ok);
+      expect(body1.toBytes(), payload);
+
+      // 第 2 次请求：应直接命中 _rangeUnsupportedUrls 走单连接透传（仅新增 1 次上游请求）
+      final hitsBeforeSecond = upstreamHits;
+      final req2 = await client.getUrl(Uri.parse(proxyUrl));
+      req2.followRedirects = false;
+      req2.headers.set(HttpHeaders.rangeHeader, 'bytes=0-${payload.length - 1}');
+      final resp2 = await req2.close();
+      final body2 = await resp2.fold<BytesBuilder>(
+        BytesBuilder(),
+        (b, d) => b..add(d),
+      );
+      expect(resp2.statusCode, HttpStatus.ok);
+      expect(body2.toBytes(), payload);
+      expect(upstreamHits - hitsBeforeSecond, 1);
+    });
+
+    test('6. 首响应超时后 _fetchPrimerByte 遇 200 OK 大响应体不缓冲 OOM 并安全 302 让路', () async {
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => upstream.close(force: true));
+
+      upstream.listen((req) async {
+        final range = req.headers.value(HttpHeaders.rangeHeader);
+        if (range == 'bytes=0-0') {
+          // 顶头探测：故意忽略 Range 返回 200 OK + 超大伪造体
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.set(
+            HttpHeaders.contentLengthHeader,
+            512 * 1024 * 1024,
+          );
+          req.response.add(Uint8List(64 * 1024));
+          await req.response.flush();
+          await Future.delayed(const Duration(seconds: 2));
+          try {
+            await req.response.close();
+          } catch (_) {}
+          return;
+        }
+        // probeHead 探测：挂起触发 firstResponseDeadline 超时
+        await Future.delayed(const Duration(seconds: 3));
+        try {
+          req.response.statusCode = HttpStatus.gatewayTimeout;
+          await req.response.close();
+        } catch (_) {}
+      });
+
+      final server = BtrProxyServer.instance;
+      server.resetForNewVideo();
+      server.cdnRaceEnabled = false;
+      await server.ensureStarted();
+      addTearDown(() => server.stop(force: true));
+
+      final targetUrl = 'http://127.0.0.1:${upstream.port}/slow_200.m4s';
+      final proxyUrl = server.buildProxyUrl(targetUrl, threads: 4, kind: 'video');
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+
+      final req = await client.getUrl(Uri.parse(proxyUrl));
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      await resp.drain<void>();
+
+      expect(resp.statusCode, HttpStatus.found);
+      expect(resp.headers.value(HttpHeaders.locationHeader), targetUrl);
+    });
+  });
+}

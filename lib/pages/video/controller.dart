@@ -793,6 +793,7 @@ class VideoDetailController extends GetxController
               audioUrl!,
               threads: 2,
               kind: 'audio',
+              group: Pref.btrGroup,
             )
           : audioUrl;
       dataSource = NetworkSource(

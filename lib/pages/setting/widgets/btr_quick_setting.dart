@@ -40,7 +40,7 @@ class _BtrQuickSettingSheetState extends State<BtrQuickSettingSheet> {
   late bool _enabled = Pref.btrEnabled;
   late int _concurrency = Pref.btrConcurrency;
   late bool _cdnRaceEnabled = Pref.btrCdnRace;
-  static const List<int> _options = [4, 8, 16, 32];
+  static const List<int> _options = [4, 8, 16, 32, 64];
   bool _busy = false;
   bool _reRacing = false;
 

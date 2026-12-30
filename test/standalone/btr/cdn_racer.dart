@@ -140,6 +140,7 @@ class CdnRacer {
 
   int _consecutiveFailures = 0;
   int _backoffUntilMs = 0;
+  int _generation = 0;
 
   /// 连续未能测出/失败达到此门限触发退避（建议 N=2）
   static const int maxConsecutiveFailures = 2;
@@ -508,6 +509,7 @@ class CdnRacer {
       return null;
     }
 
+    final raceGen = _generation;
     final client = _client;
     final batchSw = Stopwatch()..start();
     final allProbeResults = <String, CdnCandidateProbeResult>{};
@@ -517,9 +519,11 @@ class CdnRacer {
 
     int nextIndex = 0;
     int runningCount = 0;
+    var finished = false;
     final completer = Completer<void>();
 
     void scheduleWorkers() {
+      if (finished || raceGen != _generation) return;
       while (runningCount < maxParallel && nextIndex < toProbe.length) {
         final elapsed = batchSw.elapsedMilliseconds;
         if (elapsed >= probeBudgetMs) {
@@ -537,6 +541,7 @@ class CdnRacer {
           deadline: deadline,
         ).then((res) {
           runningCount--;
+          if (finished || raceGen != _generation) return;
           allProbeResults[host] = res;
           if (res.isSuccessful) {
             completedCount++;
@@ -546,6 +551,7 @@ class CdnRacer {
           scheduleWorkers();
         }).catchError((_) {
           runningCount--;
+          if (finished || raceGen != _generation) return;
           allProbeResults[host] = CdnCandidateProbeResult.unmeasured(host);
           scheduleWorkers();
         });
@@ -569,8 +575,13 @@ class CdnRacer {
     });
 
     await completer.future;
+    finished = true;
     budgetTimer.cancel();
     batchSw.stop();
+
+    if (raceGen != _generation) {
+      return null;
+    }
 
     lastTotalSampleBytes = totalBytes;
 
@@ -655,6 +666,7 @@ class CdnRacer {
 
   /// 重置状态与清理客户端
   void reset() {
+    _generation++;
     _cached = null;
     resetFailureBackoff();
     _internalHttpClient?.close(force: true);

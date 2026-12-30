@@ -394,6 +394,14 @@ class BtrProxyServer {
       } catch (_) {}
     }
     _activeTokens.clear();
+    for (final round in List.of(_activeSeekRounds)) {
+      try {
+        round.cancelForSeek();
+      } catch (_) {}
+    }
+    _activeSeekRounds.clear();
+    _activeTrackTokens.clear();
+    _seekPendingTokens.clear();
     for (final downloader in _downloaderCache.values) {
       try {
         downloader..cancelAll('Video reset / page closed')..reset();
@@ -722,7 +730,7 @@ class BtrProxyServer {
       // CDN 自动竞速调度（只在启用且为 GET 请求时触发；后台异步进行，绝不阻塞起播）
       if (cdnRaceEnabled && request.method == 'GET') {
         if (!pool.hasRacerHint) {
-          if (racer.isFresh) {
+          if (racer.isFresh && racer.cached!.group == group) {
             final cached = racer.cached!;
             final ageSec =
                 (DateTime.now().millisecondsSinceEpoch - cached.measuredAtMs) ~/
@@ -984,6 +992,8 @@ class BtrProxyServer {
                 token: probeRound.token,
               )
               .timeout(RangeCore.firstResponseDeadline);
+        } on RangeNotSupportedException {
+          rethrow;
         } catch (e) {
           probeMaybe = null;
         } finally {
@@ -1472,6 +1482,8 @@ class BtrProxyServer {
       if (!bytesSent &&
           !sinkClosed &&
           !sinkErrored &&
+          e is! CancellationException &&
+          !token.isCancelled &&
           _terminatedResponses[request.response] != true) {
         final waitMs = requestSw.elapsedMilliseconds;
         BtrLog.log('[BTR] 起播让路: 等待 ${waitMs}ms 异常(${BtrLog.redact(e)}) → 302 直链');
@@ -1526,7 +1538,11 @@ class BtrProxyServer {
     }
     final candidates = cdnCandidates.isNotEmpty
         ? cdnCandidates
-        : (group == 'overseas' ? CdnPool.overseasHosts : CdnPool.mainlandHosts);
+        : (group == 'overseas'
+            ? CdnPool.overseasHosts
+            : (group == 'mainland'
+                ? CdnPool.mainlandHosts
+                : [...CdnPool.overseasHosts, ...CdnPool.mainlandHosts]));
 
     final currentGen = _raceGeneration;
     final future = racer.raceThroughput(
@@ -1544,7 +1560,6 @@ class BtrProxyServer {
           BtrLog.log(
             '[BTR] CDN 竞速: 跨视频代际不一致 (gen=$currentGen, current=$_raceGeneration)，丢弃结果',
           );
-          racer.reset();
           return;
         }
         if (result != null) {
@@ -1583,15 +1598,19 @@ class BtrProxyServer {
 
     unawaited(() async {
       var success = false;
+      var fullyDrained = false;
+      HttpClientRequest? req;
       try {
         final client = _getOrCreateHttpClient();
         final uri = Uri.parse(targetUrl);
-        final req = await client.openUrl('GET', uri);
+        req = await client
+            .openUrl('GET', uri)
+            .timeout(const Duration(milliseconds: 2500));
         req
           ..followRedirects = true
           ..maxRedirects = 5;
         defaultHeaders.forEach((k, v) {
-          req.headers.set(k, v);
+          req!.headers.set(k, v);
         });
         // 预取前 256 KiB（足够覆盖 ftyp + moov + sidx；官方在 MSE 层也只取 init+sidx，
         // 这里从 2 MiB 收窄：预取同样要走海外链路，多取的每一个字节都在跟播放抢带宽）
@@ -1602,10 +1621,16 @@ class BtrProxyServer {
         if (resp.statusCode == HttpStatus.partialContent ||
             resp.statusCode == HttpStatus.ok) {
           final builder = BytesBuilder(copy: false);
-          await for (final chunk in resp) {
+          var hitCap = false;
+          await for (final chunk
+              in resp.timeout(const Duration(milliseconds: 4000))) {
             builder.add(chunk);
-            if (builder.length >= 256 * 1024) break;
+            if (builder.length >= 256 * 1024) {
+              hitCap = true;
+              break;
+            }
           }
+          fullyDrained = !hitCap;
           final bytes = builder.takeBytes();
           if (bytes.isNotEmpty) {
             final sidx = SidxParser.parseSidx(bytes, 0);
@@ -1620,6 +1645,7 @@ class BtrProxyServer {
           }
         } else {
           await resp.drain<void>().catchError((_) {});
+          fullyDrained = true;
         }
       } catch (e) {
         // 预取失败绝不影响正常播放
@@ -1632,6 +1658,11 @@ class BtrProxyServer {
           // P2-9: 记录 10 分钟负缓存，避免非 sidx 视频在每个 Range 请求反复白拉 256 KiB
           _sidxPrefetchFailedExpiry[urlKey] =
               DateTime.now().millisecondsSinceEpoch + 10 * 60 * 1000;
+        }
+        if (!fullyDrained) {
+          try {
+            req?.abort();
+          } catch (_) {}
         }
         _inFlightSidxPrefetches.remove(urlKey);
       }
@@ -1685,7 +1716,11 @@ class BtrProxyServer {
     final group = lastGroup ?? 'auto';
     final candidates = cdnCandidates.isNotEmpty
         ? cdnCandidates
-        : (group == 'overseas' ? CdnPool.overseasHosts : CdnPool.mainlandHosts);
+        : (group == 'overseas'
+            ? CdnPool.overseasHosts
+            : (group == 'mainland'
+                ? CdnPool.mainlandHosts
+                : [...CdnPool.overseasHosts, ...CdnPool.mainlandHosts]));
 
     // 手动竞速合并传入所有活跃 pool 的 bannedHosts
     final bannedHosts = _cdnPoolCache.values
@@ -1952,6 +1987,16 @@ class BtrProxyServer {
       if (resp.statusCode >= 400) {
         throw UpstreamHttpException(resp.statusCode, '首字节探测请求失败');
       }
+      // 防御 OOM：上游忽略 Range 返回 200 OK（整段视频体）时绝不缓冲，立即中止并返回空字节
+      if (resp.statusCode != HttpStatus.partialContent) {
+        try {
+          req.abort();
+        } catch (_) {}
+        BtrLog.log(
+          '[BTR] 顶头首字节上游未返回 206 (HTTP ${resp.statusCode})，跳过缓冲',
+        );
+        return (bytes: Uint8List(0), total: null);
+      }
       // 顺手把总长度捞回来（Content-Range: bytes N-N/总长度）：
       // 有它才能给播放器回精确的 206，否则 mpv 会 Seek failed（size 未知）。
       int? total;
@@ -1984,7 +2029,20 @@ class BtrProxyServer {
       }
       final builder = BytesBuilder(copy: false);
       respSub = resp.listen(
-        builder.add,
+        (chunk) {
+          builder.add(chunk);
+          if (builder.length >= 1 && !completer.isCompleted) {
+            final bytes = builder.takeBytes();
+            final singleByte = bytes.length > 1
+                ? Uint8List.sublistView(bytes, 0, 1)
+                : bytes;
+            completer.complete((bytes: singleByte, total: total));
+            unawaited(respSub?.cancel().catchError((_) {}));
+            try {
+              req?.abort();
+            } catch (_) {}
+          }
+        },
         onError: (err) {
           if (!completer.isCompleted) completer.completeError(err);
         },
@@ -2170,7 +2228,7 @@ class BtrProxyServer {
       );
     }
 
-    final stallWatch = Stopwatch();
+    final stallWatch = Stopwatch()..start();
 
     StreamSubscription<List<int>>? currentSub;
     Completer<void>? activeRoundCompleter;
@@ -2435,7 +2493,9 @@ class BtrProxyServer {
           currentReq = null;
           onRequestChanged?.call(null);
 
-          final newReq = await client.openUrl(clientRequest.method, uri);
+          final newReq = await client
+              .openUrl(clientRequest.method, uri)
+              .timeout(const Duration(milliseconds: 2500));
           currentReq = newReq;
           onRequestChanged?.call(newReq);
 
