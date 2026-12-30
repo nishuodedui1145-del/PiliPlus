@@ -492,7 +492,8 @@ class MultiRangeDownloader {
 
       if (contentRange == null ||
           contentRange.start != piece.start ||
-          contentRange.end < piece.start) {
+          contentRange.end < piece.start ||
+          contentRange.end > piece.end) {
         throw HttpException(
           'Range 校验失败：HTTP ${resp.statusCode}, content-range: $contentRangeHeader, expect: ${piece.start}-${piece.end}',
           uri: Uri(scheme: uri.scheme, host: uri.host, path: uri.path),
@@ -1567,7 +1568,7 @@ class MultiRangeDownloader {
         piece: headPiece,
         pool: pool,
         token: token,
-        preferredUrls: [fallbackUrl],
+        preferredUrls: fallbackUrl.isNotEmpty ? [fallbackUrl] : const [],
         startupMode: true,
         priority: 200,
       );
@@ -2748,6 +2749,12 @@ class _SlidingWindowStreamer {
         }
 
         if (switchedBack) {
+          stallTimer?.cancel();
+          token.removeListener(onCancel);
+          try {
+            req?.abort();
+          } catch (_) {}
+          release();
           final nextStart = currentStart;
           if (nextStart <= end) {
             BtrLog.log(

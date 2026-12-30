@@ -111,10 +111,11 @@ class SidxCache {
 
 /// SIDX 解析器
 abstract final class SidxParser {
-  /// 读取 64位无符号整型
+  /// 读取 64位无符号整型（超过 signed int64 正数上限返回 null，防止负数回绕）
   static int? _readUint64(ByteData view, int offset) {
     final high = view.getUint32(offset);
     final low = view.getUint32(offset + 4);
+    if (high > 0x7FFFFFFF) return null;
     // 组合高低位，Dart 的 int 支持 64位
     final value = (high * 4294967296) + low;
     return value;
@@ -169,8 +170,11 @@ abstract final class SidxParser {
           cursor += 8;
         } else if (version == 1) {
           if (cursor + 16 > boxOffset + boxSize) return null;
-          earliestPresentationTime = _readUint64(view, cursor) ?? 0;
-          firstOffset = _readUint64(view, cursor + 8) ?? 0;
+          final ept = _readUint64(view, cursor);
+          final fo = _readUint64(view, cursor + 8);
+          if (ept == null || fo == null) return null;
+          earliestPresentationTime = ept;
+          firstOffset = fo;
           cursor += 16;
         } else {
           return null;

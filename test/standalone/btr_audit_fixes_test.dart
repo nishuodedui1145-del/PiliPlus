@@ -19,6 +19,7 @@ import 'btr/cdn_racer.dart';
 import 'btr/multi_range_downloader.dart';
 import 'btr/proxy_server.dart';
 import 'btr/range_core.dart';
+import 'btr/sidx_parser.dart';
 
 class _GroupRecordingHttpOverrides extends HttpOverrides {
   final Set<String> seenHosts = {};
@@ -395,6 +396,153 @@ void main() {
 
       expect(resp.statusCode, HttpStatus.found);
       expect(resp.headers.value(HttpHeaders.locationHeader), targetUrl);
+    });
+
+    test('7. attempt() 拒绝超出 piece.end 的超长 206 Content-Range 响应', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((req) async {
+        req.response.statusCode = HttpStatus.partialContent;
+        // 故意返回超出请求 0-1023 的区间（0-4095）
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes 0-4095/8192',
+        );
+        req.response.headers.set(HttpHeaders.contentLengthHeader, 4096);
+        req.response.add(Uint8List(4096));
+        await req.response.close();
+      });
+
+      final url = 'http://127.0.0.1:${server.port}/overlong.m4s';
+      final pool = CdnPool(originalUrls: [url]);
+      final downloader = MultiRangeDownloader(concurrency: 2);
+      const piece = RangePiece(index: 0, start: 0, end: 1023, length: 1024);
+
+      await expectLater(
+        () => downloader.attempt(
+          piece: piece,
+          url: url,
+          token: CancellationToken(),
+          pool: pool,
+        ),
+        throwsA(isA<HttpException>()),
+      );
+    });
+
+    test('8. BtrProxyServer.rerace() 手动重竞速解除自动退避并实际发包探测', () async {
+      final cdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => cdn.close(force: true));
+
+      var hits = 0;
+      final payload = Uint8List.fromList(List.filled(64 * 1024, 0x33));
+      cdn.listen((req) async {
+        hits++;
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes 0-${payload.length - 1}/${payload.length}',
+        );
+        req.response.headers.set(HttpHeaders.contentLengthHeader, payload.length);
+        req.response.add(payload);
+        await req.response.close();
+      });
+
+      final server = BtrProxyServer.instance;
+      server.resetForNewVideo();
+      final host = '127.0.0.1:${cdn.port}';
+      server.cdnCandidates = [host];
+      server.lastSampleUrl = 'http://$host/sample.m4s';
+      server.lastGroup = 'overseas';
+
+      // 先连续失败触发 60s 退避期
+      await server.racer.raceThroughput(
+        candidates: const [],
+        sampleUrl: server.lastSampleUrl!,
+        group: 'overseas',
+      );
+      await server.racer.raceThroughput(
+        candidates: const [],
+        sampleUrl: server.lastSampleUrl!,
+        group: 'overseas',
+      );
+      expect(server.racer.isBackoffActive, isTrue);
+
+      final res = await server.rerace();
+      expect(res.outcome, CdnRaceOutcome.ok);
+      expect(res.result?.host, host);
+      expect(hits, greaterThan(0));
+      expect(server.racer.isBackoffActive, isFalse);
+    });
+
+    test('9. CdnRacer.raceThroughput() 途中调用 reset() 立即退出而非干等预算超时', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((req) async {
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes 0-65535/65536',
+        );
+        req.response.add(Uint8List(16 * 1024));
+        await req.response.flush();
+        await Future.delayed(const Duration(milliseconds: 120));
+        try {
+          req.response.add(Uint8List(48 * 1024));
+          await req.response.close();
+        } catch (_) {}
+      });
+
+      final racer = CdnRacer(
+        maxCandidates: 1,
+        probeBudgetMs: 2000,
+        maxParallel: 1,
+      );
+      addTearDown(racer.reset);
+
+      final host = '127.0.0.1:${server.port}';
+      final sw = Stopwatch()..start();
+      final raceFuture = racer.raceThroughput(
+        candidates: [host],
+        sampleUrl: 'http://$host/video.m4s',
+        group: 'overseas',
+      );
+
+      await Future.delayed(const Duration(milliseconds: 40));
+      racer.reset();
+      final res = await raceFuture;
+      sw.stop();
+
+      expect(res, isNull);
+      expect(
+        sw.elapsedMilliseconds,
+        lessThan(1000),
+        reason: 'reset() 后应在首个完成回调立即退出，不应等到 2000ms 预算耗尽',
+      );
+    });
+
+    test('10. SidxParser.parseSidx 拦截 version 1 的 64 位整数溢出并返回 null', () {
+      // 构造 44 字节 sidx v1 box，earliest_presentation_time 高 32 位设为 0x80000000
+      final bytes = Uint8List(44);
+      final view = ByteData.sublistView(bytes);
+      view.setUint32(0, 44); // boxSize
+      bytes[4] = 0x73; // 's'
+      bytes[5] = 0x69; // 'i'
+      bytes[6] = 0x64; // 'd'
+      bytes[7] = 0x78; // 'x'
+      view.setUint8(8, 1); // version = 1
+      view.setUint32(12, 1); // reference_ID
+      view.setUint32(16, 1000); // timescale
+      view.setUint32(20, 0x80000000); // earliest_presentation_time high (overflow)
+      view.setUint32(24, 0); // earliest_presentation_time low
+      view.setUint32(28, 0); // first_offset high
+      view.setUint32(32, 0); // first_offset low
+      view.setUint16(36, 0); // reserved
+      view.setUint16(38, 1); // reference_count
+      view.setUint32(40, 1024); // partial entry
+
+      expect(SidxParser.parseSidx(bytes, 0), isNull);
     });
   });
 }

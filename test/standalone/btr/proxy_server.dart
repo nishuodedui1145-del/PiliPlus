@@ -65,7 +65,7 @@ class BtrProxyServer {
   final Set<CancellationToken> _activeTokens = {};
   final Set<_SeekRoundHandle> _activeSeekRounds = {};
   final Map<String, Set<CancellationToken>> _activeTrackTokens = {};
-  final Set<CancellationToken> _seekPendingTokens = {};
+  final Map<CancellationToken, int> _seekPendingTokens = {};
   final Map<String, CdnPool> _cdnPoolCache = {};
   final Set<String> _rangeUnsupportedUrls = {};
   final Map<String, MultiRangeDownloader> _downloaderCache = {};
@@ -441,9 +441,10 @@ class BtrProxyServer {
     if (_server == null) {
       return;
     }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     for (final reqToken in _activeTokens) {
       if (!reqToken.isCancelled) {
-        _seekPendingTokens.add(reqToken);
+        _seekPendingTokens[reqToken] = nowMs;
       }
     }
     final rounds = List.of(_activeSeekRounds);
@@ -647,8 +648,10 @@ class BtrProxyServer {
     if (request.method == 'GET') {
       final prevTokens = _activeTrackTokens[trackKey];
       if (prevTokens != null && prevTokens.isNotEmpty) {
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
         for (final prevToken in List.of(prevTokens)) {
-          if (_seekPendingTokens.remove(prevToken)) {
+          final markedAt = _seekPendingTokens.remove(prevToken);
+          if (markedAt != null && nowMs - markedAt <= 3000) {
             prevToken.cancel('Superseded by post-seek request');
           }
         }
@@ -775,7 +778,10 @@ class BtrProxyServer {
         ..setConcurrency(initialConcurrency, maxInFlightSockets: maxSockets);
 
       // 检查是否处于降级直连状态（对齐官方 page-hook.js:140-158 / 1074-1081）
-      if (pool.isDirectPassthrough && request.method == 'GET') {
+      // 已确认不支持 Range 的 URL 跳过无意义的重接管尝试
+      if (!_rangeUnsupportedUrls.contains(targetUrl) &&
+          pool.isDirectPassthrough &&
+          request.method == 'GET') {
         if (!pool.isRetakeoverInProgress && pool.checkRetakeoverEligible()) {
           pool.isRetakeoverInProgress = true;
           isRetakeoverAttempt = true;
@@ -1726,6 +1732,8 @@ class BtrProxyServer {
         .toSet();
 
     try {
+      // 用户手动触发重新竞速应解除自动竞速退避期，立即发起探测
+      racer.resetFailureBackoff();
       final res = await racer.raceThroughput(
         candidates: candidates,
         sampleUrl: sample,
@@ -2284,6 +2292,7 @@ class BtrProxyServer {
         bool isStalled = false;
         // R1-B：本轮是否因「上游提前 FIN（字节没给够）」而被转成停滞续拉
         bool isPrematureEof = false;
+        var roundWritten = 0;
         final roundCompleter = Completer<void>();
         activeRoundCompleter = roundCompleter;
         bool isDone = false;
@@ -2337,6 +2346,7 @@ class BtrProxyServer {
               }
 
               await safeWriteChunk(data);
+              roundWritten += data.length;
 
               intervalBytes += data.length;
               if (intervalBytes >= 1024 * 1024 ||
@@ -2456,6 +2466,10 @@ class BtrProxyServer {
         }
 
         if (isStalled) {
+          // 长视频在本轮已健康写出 ≥2MiB 后才断流，视为偶发抖动，重置连续停滞计数
+          if (roundWritten >= 2 * 1024 * 1024) {
+            stallRetries = 0;
+          }
           stallRetries++;
           final stallMs = max(stallTimeout.inMilliseconds, stallWatch.elapsedMilliseconds);
           final resumeOffset = baseOffset + written;
@@ -2527,6 +2541,22 @@ class BtrProxyServer {
 
           if (resumeOffset > 0 && newResp.statusCode == HttpStatus.ok) {
             throw const RangeNotSupportedException('直连续拉上游忽略 Range 返回 200');
+          }
+
+          if (resumeOffset > 0 &&
+              newResp.statusCode == HttpStatus.partialContent) {
+            final crHeader =
+                newResp.headers.value(HttpHeaders.contentRangeHeader);
+            final cr = RangeCore.parseContentRange(crHeader);
+            if (cr != null && cr.start != resumeOffset) {
+              try {
+                newReq.abort();
+              } catch (_) {}
+              throw HttpException(
+                '直连续拉 Content-Range 起点不符: 期望 $resumeOffset, 实际 ${cr.start}',
+                uri: uri,
+              );
+            }
           }
 
           currentResp = newResp;

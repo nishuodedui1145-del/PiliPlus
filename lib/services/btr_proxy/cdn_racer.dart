@@ -523,7 +523,12 @@ class CdnRacer {
     final completer = Completer<void>();
 
     void scheduleWorkers() {
-      if (finished || raceGen != _generation) return;
+      if (finished || raceGen != _generation) {
+        if (raceGen != _generation && !completer.isCompleted) {
+          completer.complete();
+        }
+        return;
+      }
       while (runningCount < maxParallel && nextIndex < toProbe.length) {
         final elapsed = batchSw.elapsedMilliseconds;
         if (elapsed >= probeBudgetMs) {
@@ -541,7 +546,12 @@ class CdnRacer {
           deadline: deadline,
         ).then((res) {
           runningCount--;
-          if (finished || raceGen != _generation) return;
+          if (finished || raceGen != _generation) {
+            if (raceGen != _generation && !completer.isCompleted) {
+              completer.complete();
+            }
+            return;
+          }
           allProbeResults[host] = res;
           if (res.isSuccessful) {
             completedCount++;
@@ -551,7 +561,12 @@ class CdnRacer {
           scheduleWorkers();
         }).catchError((_) {
           runningCount--;
-          if (finished || raceGen != _generation) return;
+          if (finished || raceGen != _generation) {
+            if (raceGen != _generation && !completer.isCompleted) {
+              completer.complete();
+            }
+            return;
+          }
           allProbeResults[host] = CdnCandidateProbeResult.unmeasured(host);
           scheduleWorkers();
         });
