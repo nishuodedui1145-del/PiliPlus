@@ -1,5 +1,5 @@
-import 'dart:async';
-import 'dart:io';
+import 'dart:async' show Timer;
+import 'dart:io' show File;
 
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/badge.dart';
@@ -8,7 +8,6 @@ import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/progress_bar/video_progress_indicator.dart';
 import 'package:PiliPlus/common/widgets/select_mask.dart';
-import 'package:PiliPlus/models/common/badge_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
@@ -73,6 +72,16 @@ class DetailItem extends StatelessWidget {
     ),
   );
 
+  Future<void> _onUpdate(Future<bool> Function() onUpdate) async {
+    Get.back();
+    final res = await onUpdate();
+    if (res) {
+      SmartDialog.showToast('更新成功');
+    } else {
+      SmartDialog.showToast('更新失败');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -84,8 +93,8 @@ class DetailItem extends StatelessWidget {
         ? showDialog(
             context: context,
             builder: (context) => SimpleDialog(
-              clipBehavior: Clip.hardEdge,
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+              clipBehavior: .hardEdge,
+              contentPadding: const .symmetric(vertical: 12),
               children: [
                 DialogOption(
                   onPressed: () {
@@ -96,22 +105,16 @@ class DetailItem extends StatelessWidget {
                       onConfirm: onDelete,
                     );
                   },
-                  child: const Text('删除', style: TextStyle(fontSize: 14)),
+                  child: const Text('删除'),
                 ),
                 DialogOption(
-                  onPressed: () async {
-                    Get.back();
-                    final res = await downloadService.downloadDanmaku(
+                  onPressed: () => _onUpdate(
+                    () => downloadService.downloadDanmaku(
                       entry: entry,
                       isUpdate: true,
-                    );
-                    if (res) {
-                      SmartDialog.showToast('更新成功');
-                    } else {
-                      SmartDialog.showToast('更新失败');
-                    }
-                  },
-                  child: const Text('更新弹幕', style: TextStyle(fontSize: 14)),
+                    ),
+                  ),
+                  child: const Text('更新弹幕'),
                 ),
                 if (entry.segments != null)
                   DialogOption(
@@ -121,26 +124,83 @@ class DetailItem extends StatelessWidget {
                     },
                     child: const Text('空降片段'),
                   ),
-                if (entry.isCompleted)
+                if (entry.isCompleted) ...[
+                  if (entry.ep != null)
+                    DialogOption(
+                      onPressed: () => _onUpdate(
+                        () => downloadService.updatePgcSegmentsAndVolume(entry),
+                      ),
+                      child: const Text('更新空降、音量均衡'),
+                    )
+                  else ...[
+                    DialogOption(
+                      onPressed: () => _onUpdate(
+                        () => downloadService.updateUgcSeasonInfo(
+                          entry,
+                          refresh: true,
+                        ),
+                      ),
+                      child: const Text('更新合集信息'),
+                    ),
+                    DialogOption(
+                      onPressed: () => _onUpdate(
+                        () => downloadService.updateUgcSegments(entry),
+                      ),
+                      child: const Text('更新空降片段'),
+                    ),
+                    DialogOption(
+                      onPressed: () => _onUpdate(
+                        () => downloadService.updateUgcVolume(entry),
+                      ),
+                      child: const Text('更新音量均衡'),
+                    ),
+                  ],
                   DialogOption(
-                    onPressed: () async {
-                      Get.back();
-                      final res = await downloadService.updateSegments(entry);
-                      if (res) {
-                        SmartDialog.showToast('更新成功');
-                      } else {
-                        SmartDialog.showToast('更新失败');
-                      }
-                    },
-                    child: const Text('更新空降片段'),
+                    onPressed: () =>
+                        _onUpdate(() => downloadService.updatePlayInfo(entry)),
+                    child: const Text('更新字幕、分段信息'),
                   ),
+                ],
               ],
             ),
           )
         : null;
 
+    final coverUri = File(
+      path.join(entry.entryDirPath, PathUtils.coverName),
+    );
+
+    final Widget cover;
+    double? cacheWidth, cacheHeight;
+    if (entry.pageData?.isCacheWidth ?? false) {
+      cacheWidth = 160;
+    } else {
+      cacheHeight = 110;
+    }
+    if (coverUri.existsSync()) {
+      cover = ClipRRect(
+        borderRadius: Style.mdRadius,
+        child: Image.file(
+          coverUri,
+          width: 160,
+          height: 100,
+          fit: .cover,
+          gaplessPlayback: true,
+          cacheWidth: cacheWidth?.cacheSize(context),
+          cacheHeight: cacheHeight?.cacheSize(context),
+        ),
+      );
+    } else {
+      cover = NetworkImgLayer(
+        src: entry.cover,
+        width: 160,
+        height: 100,
+        isCacheWidth: entry.pageData?.isCacheWidth ?? true,
+      );
+    }
+
     return Material(
-      type: MaterialType.transparency,
+      type: .transparency,
       child: InkWell(
         onTap: () async {
           if (!canDel) {
@@ -152,16 +212,19 @@ class DetailItem extends StatelessWidget {
             return;
           }
           if (entry.isCompleted) {
+            if (entry.audioOnly) {
+              entry.toAudioPage();
+              return;
+            }
             await PageUtils.toVideoPage(
               aid: entry.avid,
               cid: cid!,
               cover: entry.cover,
               title: entry.showTitle,
-              isVertical: entry.pageData?.isVertical ?? false,
+              dimension: entry.pageData?.dimension,
               extraArguments: {
                 'sourceType': SourceType.file,
                 'entry': entry,
-                'dirPath': entry.entryDirPath,
               },
             );
             if (context.mounted) {
@@ -182,65 +245,21 @@ class DetailItem extends StatelessWidget {
                 downloadNext: false,
               );
             } else {
-              downloadService.startDownload(entry);
+              downloadService.queueDownload(entry);
             }
           }
         },
         onLongPress: onLongPress,
         onSecondaryTap: PlatformUtils.isMobile ? null : onLongPress,
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Style.safeSpace,
-            vertical: 5,
-          ),
+          padding: const .symmetric(horizontal: Style.safeSpace, vertical: 5),
           child: Row(
             spacing: 10,
             children: [
               Stack(
-                clipBehavior: Clip.none,
+                clipBehavior: .none,
                 children: [
-                  AspectRatio(
-                    aspectRatio: Style.aspectRatio,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final cover = File(
-                          path.join(entry.entryDirPath, PathUtils.coverName),
-                        );
-                        final maxWidth = constraints.maxWidth;
-                        final maxHeight = constraints.maxHeight;
-                        int? cacheWidth, cacheHeight;
-                        if (entry.pageData?.cacheWidth ?? false) {
-                          cacheWidth = maxWidth.cacheSize(context);
-                        } else {
-                          cacheHeight = maxHeight.cacheSize(context);
-                        }
-                        return cover.existsSync()
-                            ? ClipRRect(
-                                borderRadius: Style.mdRadius,
-                                child: Image.file(
-                                  cover,
-                                  width: maxWidth,
-                                  height: maxHeight,
-                                  fit: BoxFit.cover,
-                                  cacheWidth: cacheWidth,
-                                  cacheHeight: cacheHeight,
-                                  colorBlendMode: NetworkImgLayer.reduce
-                                      ? BlendMode.modulate
-                                      : null,
-                                  color: NetworkImgLayer.reduce
-                                      ? NetworkImgLayer.reduceLuxColor
-                                      : null,
-                                ),
-                              )
-                            : NetworkImgLayer(
-                                src: entry.cover,
-                                width: maxWidth,
-                                height: maxHeight,
-                                cacheWidth: entry.pageData?.cacheWidth,
-                              );
-                      },
-                    ),
-                  ),
+                  cover,
                   entry.qaBadge,
                   if (progress != null)
                     ListenableBuilder(
@@ -288,7 +307,7 @@ class DetailItem extends StatelessWidget {
                           ),
                           right: 6.0,
                           bottom: 7.0,
-                          type: PBadgeType.gray,
+                          type: .gray,
                         );
                       },
                     )
@@ -299,7 +318,7 @@ class DetailItem extends StatelessWidget {
                       ),
                       right: 6,
                       bottom: 7,
-                      type: PBadgeType.gray,
+                      type: .gray,
                     ),
                   Positioned.fill(
                     child: selectMask(
@@ -311,17 +330,16 @@ class DetailItem extends StatelessWidget {
               ),
               Expanded(
                 child: Stack(
-                  clipBehavior: Clip.none,
+                  clipBehavior: .none,
                   children: [
                     Column(
                       spacing: 5,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: .start,
                       children: [
                         Text(
                           showTitle ? entry.title : entry.showTitle,
-                          textAlign: TextAlign.start,
-                          style: TextStyle(
-                            fontSize: theme.textTheme.bodyMedium!.fontSize,
+                          textAlign: .start,
+                          style: const TextStyle(
                             height: 1.42,
                             letterSpacing: 0.3,
                           ),
@@ -330,7 +348,7 @@ class DetailItem extends StatelessWidget {
                                     ? 1
                                     : 2
                               : 2,
-                          overflow: TextOverflow.ellipsis,
+                          overflow: .ellipsis,
                         ),
                         if (showTitle) ...[
                           if (entry.pageData?.part case final part?)
@@ -338,7 +356,7 @@ class DetailItem extends StatelessWidget {
                               Text(
                                 part,
                                 maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                overflow: .ellipsis,
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: theme.colorScheme.onSurfaceVariant,
@@ -348,7 +366,7 @@ class DetailItem extends StatelessWidget {
                             Text(
                               showTitle,
                               maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                              overflow: .ellipsis,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: theme.colorScheme.onSurfaceVariant,
@@ -388,17 +406,14 @@ class DetailItem extends StatelessWidget {
                                         downloadService.curDownload.value;
                                     if (curDownload != null) {
                                       final status = curDownload.status;
-                                      final color =
-                                          status != DownloadStatus.pause
+                                      final color = status != .pause
                                           ? theme.colorScheme.primary
                                           : theme.colorScheme.outline;
                                       return progressWidget(
                                         statusMsg: status.message,
                                         progressStr:
-                                            status ==
-                                                    DownloadStatus
-                                                        .downloading ||
-                                                status == DownloadStatus.pause
+                                            status == .downloading ||
+                                                status == .pause
                                             ? '${curDownload.downloadedBytes.formatSize}/${curDownload.totalBytes.formatSize}'
                                             : '',
                                         progress: curDownload.totalBytes == 0
@@ -446,11 +461,11 @@ class DetailItem extends StatelessWidget {
   }) {
     return Column(
       spacing: 6,
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: .min,
+      crossAxisAlignment: .start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          mainAxisAlignment: .spaceBetween,
           children: [
             Text(
               statusMsg,

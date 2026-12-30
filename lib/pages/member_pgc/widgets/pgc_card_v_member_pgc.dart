@@ -8,10 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 // 视频卡片 - 垂直布局
 class PgcCardVMemberPgc extends StatelessWidget {
-  const PgcCardVMemberPgc({
-    super.key,
-    required this.item,
-  });
+  const PgcCardVMemberPgc(this.item, {super.key});
 
   final SpaceArchiveItem item;
 
@@ -31,14 +28,9 @@ class PgcCardVMemberPgc extends StatelessWidget {
           children: [
             AspectRatio(
               aspectRatio: Style.aspectRatio3x4,
-              child: LayoutBuilder(
-                builder: (context, boxConstraints) {
-                  return NetworkImgLayer(
-                    src: item.cover,
-                    width: boxConstraints.maxWidth,
-                    height: boxConstraints.maxHeight,
-                  );
-                },
+              child: NetworkImgLayer.adaptive(
+                src: item.cover,
+                borderRadius: Style.mdRadius,
               ),
             ),
             Padding(

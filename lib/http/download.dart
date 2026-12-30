@@ -1,14 +1,13 @@
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
-import 'package:PiliPlus/models/common/video/audio_quality.dart';
-import 'package:PiliPlus/models/common/video/video_quality.dart';
+import 'package:PiliPlus/models/common/video/base_quality.dart';
+import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/download/bili_download_media_file_info.dart';
 import 'package:PiliPlus/utils/accounts.dart';
-import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
@@ -37,122 +36,118 @@ abstract final class DownloadHttp {
         != null when isLogin => VideoType.pgc,
         _ => VideoType.ugc,
       },
+      voiceBalance: true,
     );
     if (res case Success(:final response)) {
       final dash = response.dash;
 
       // segments
-      entry.segments = response.clipInfoList;
+      if (ep != null) entry.segments = response.clipInfoList;
+      // volume
+      entry.volume = response.volume;
 
       if (dash != null) {
-        final targetVideoQa = response.findAvailableVideoQuality(
+        final (
+          int targetQuality,
+          FormatItem targetFormat,
+          VideoDecodeFormatType targetDecode,
+          VideoItem videoDash,
+        ) = VideoUtils.findTargetVideo(
+          dash.video!,
           entry.preferedVideoQuality,
-        );
-
-        /// 优先顺序 设置中指定解码格式 -> 当前可选的首个解码格式
-        final supportFormats = response.supportFormats!;
-        // 根据画质选编码格式
-        final targetSupportFormats = supportFormats.firstWhere(
-          (e) => e.quality == targetVideoQa,
-          orElse: () => supportFormats.first,
-        );
-
-        final currentDecodeFormats = VideoUtils.selectCodec(
-          targetSupportFormats.codecs!,
+          response.acceptQuality,
+          response.supportFormats!,
           Pref.preferCodecs,
         );
-
-        entry
-          ..typeTag = targetVideoQa.toString()
-          ..videoQuality = targetVideoQa
-          ..preferedVideoQuality = targetVideoQa
-          ..qualityPithyDescription =
-              targetSupportFormats.displayDesc ??
-              VideoQuality.fromCode(targetVideoQa).shortDesc;
-
-        /// 取出符合当前画质的videoList
-        final videosList = dash.video!
-            .where((e) => e.quality.code == targetVideoQa)
-            .toList();
-
-        /// 取出符合当前解码格式的videoItem
-        final videoDash = videosList.firstWhere(
-          (e) => currentDecodeFormats.codes.any(e.codecs!.startsWith),
-          orElse: () => videosList.first,
-        );
-
         final videoUrl = VideoUtils.getCdnUrl(videoDash.playUrls);
 
-        final Type2File videoFile = Type2File(
-          id: videoDash.id,
-          baseUrl: videoUrl,
-          bandwidth: videoDash.bandWidth!,
-          codecid: videoDash.codecid!,
-          size: 0,
-          md5: '',
-          noRexcode: false,
-          frameRate: videoDash.frameRate ?? '',
-          width: videoDash.width!,
-          height: videoDash.height!,
-          dashDrmType: 0,
-        );
-        List<Type2File>? audioFileList;
-        final List<AudioItem>? audioDashList = dash.audio;
-        if (audioDashList != null && audioDashList.isNotEmpty) {
-          final preferAudioQa = Pref.defaultAudioQa;
-          final List<int> audioIds = audioDashList
-              .map((map) => map.id)
-              .toList();
-          int closestNumber = audioIds.findClosestTarget(
-            (e) => e <= preferAudioQa,
-            (a, b) => a > b ? a : b,
+        entry
+          ..typeTag = targetQuality.toString()
+          ..videoQuality = targetQuality
+          ..preferedVideoQuality = targetQuality
+          ..qualityPithyDescription =
+              targetFormat.displayDesc ??
+              VideoQuality.fromCode(targetQuality).shortDesc;
+
+        Type2File? audioFile;
+        final List<AudioItem>? audioList = dash.audio;
+        if (audioList != null && audioList.isNotEmpty) {
+          final preferAudioQa =
+              entry.preferedAudioQuality ?? Pref.defaultAudioQa;
+          final audioDash = VideoUtils.findTargetAudio(
+            audioList,
+            preferAudioQa,
           );
-          if (!audioIds.contains(preferAudioQa) &&
-              audioIds.any((e) => e > preferAudioQa)) {
-            closestNumber = AudioQuality.k192.code;
-          }
-          final AudioItem audioDash = audioDashList.firstWhere(
-            (e) => e.id == closestNumber,
-            orElse: () => audioDashList.first,
-          );
+
+          entry
+            ..preferedAudioQuality = audioDash.id
+            ..audioQuality = audioDash.id
+            ..audioQualityPithyDescription = audioDash.quality;
+
           final audioUrl = VideoUtils.getCdnUrl(
             audioDash.playUrls,
             isAudio: true,
           );
-          audioFileList = [
-            Type2File(
-              id: audioDash.id,
-              baseUrl: audioUrl,
-              bandwidth: audioDash.bandWidth!,
-              codecid: audioDash.codecid!,
-              size: 0,
-              md5: '',
-              noRexcode: false,
-              frameRate: audioDash.frameRate!,
-              width: audioDash.width!,
-              height: audioDash.height!,
-              dashDrmType: 0,
-            ),
-          ];
+          audioFile = Type2File(
+            id: audioDash.id,
+            baseUrl: audioUrl,
+            bandwidth: audioDash.bandWidth ?? 0,
+            codecid: audioDash.codecid ?? 0,
+            size: 0,
+            md5: '',
+            noRexcode: false,
+            frameRate: audioDash.frameRate ?? '',
+            width: audioDash.width ?? 1,
+            height: audioDash.height ?? 1,
+            dashDrmType: 0,
+          );
           entry.hasDashAudio = true;
         }
+
+        final Type2File videoFile;
+        if (entry.audioOnly) {
+          if (audioFile != null) {
+            videoFile = audioFile;
+            audioFile = null;
+          } else {
+            throw DownloadStatus.noAudioFile;
+          }
+        } else {
+          videoFile = Type2File(
+            id: videoDash.id,
+            baseUrl: videoUrl,
+            bandwidth: videoDash.bandWidth ?? 0,
+            codecid: videoDash.codecid ?? 0,
+            size: 0,
+            md5: '',
+            noRexcode: false,
+            frameRate: videoDash.frameRate ?? '',
+            width: videoDash.width ?? 1,
+            height: videoDash.height ?? 1,
+            dashDrmType: 0,
+          );
+        }
+
         return Type2(
           duration: dash.duration!,
           video: [videoFile],
-          audio: audioFileList,
+          audio: audioFile != null ? [audioFile] : null,
           referer: referer,
           userAgent: userAgent,
         );
       } else {
+        if (entry.audioOnly) {
+          throw DownloadStatus.noAudioFile;
+        }
         final first = response.durl!.first;
         final List<Type1Segment> segmentList = [
           Type1Segment(
             backupUrls: [],
-            bytes: first.size!,
-            duration: first.length!,
+            bytes: first.size ?? 0,
+            duration: first.length ?? 0,
             md5: '',
             metaUrl: '',
-            order: first.order!,
+            order: first.order ?? 0,
             url: VideoUtils.getCdnUrl(first.playUrls),
           ),
         ];

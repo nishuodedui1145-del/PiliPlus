@@ -4,6 +4,7 @@ import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart'
     show platformClampingPhysics;
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/danmaku.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/publish_panel_type.dart';
@@ -11,7 +12,7 @@ import 'package:PiliPlus/pages/common/publish/common_text_pub_page.dart';
 import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
 import 'package:PiliPlus/pages/setting/slide_color_picker.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
-import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:canvas_danmaku/models/danmaku_content_item.dart';
 import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -74,7 +75,7 @@ class _SendDanmakuPanelState extends CommonTextPubPageState<SendDanmakuPanel> {
     _mode = (widget.dmConfig?.mode ?? 1).obs;
     _fontSize = (widget.dmConfig?.fontSize ?? 25).obs;
     _color = (widget.dmConfig?.color ?? Colors.white).obs;
-    if (Pref.userInfoCache?.vipStatus == 1) {
+    if (Accounts.isMainVip) {
       _colorList.add(Colors.transparent);
     }
   }
@@ -136,7 +137,7 @@ class _SendDanmakuPanelState extends CommonTextPubPageState<SendDanmakuPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return ViewSafeArea(
+    return ViewSafeArea.horizontal(
       child: Align(
         alignment: Alignment.bottomCenter,
         child: Container(
@@ -167,60 +168,64 @@ class _SendDanmakuPanelState extends CommonTextPubPageState<SendDanmakuPanel> {
         ),
       ),
     ),
-    child: ListView(
+    child: CustomScrollView(
       physics: platformClampingPhysics,
-      padding: .only(
-        top: 12,
-        bottom: 12 + MediaQuery.viewPaddingOf(context).bottom,
-      ),
-      children: [
-        Row(
-          children: [
-            Text(
-              '弹幕字号',
-              style: TextStyle(
-                fontSize: 15,
-                color: theme.colorScheme.onSurface,
+      slivers: [
+        ViewSliverSafeArea.bottom(
+          minTop: 12,
+          minBottom: 12,
+          sliver: SliverList.list(
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '弹幕字号',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  _buildFontSizeItem(18, '小'),
+                  const SizedBox(width: 5),
+                  _buildFontSizeItem(25, '标准'),
+                ],
               ),
-            ),
-            const SizedBox(width: 16),
-            _buildFontSizeItem(18, '小'),
-            const SizedBox(width: 5),
-            _buildFontSizeItem(25, '标准'),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Text(
-              '弹幕样式',
-              style: TextStyle(
-                fontSize: 15,
-                color: theme.colorScheme.onSurface,
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(
+                    '弹幕样式',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  _buildPositionItem(1, '滚动'),
+                  const SizedBox(width: 5),
+                  _buildPositionItem(5, '顶部'),
+                  const SizedBox(width: 5),
+                  _buildPositionItem(4, '底部'),
+                ],
               ),
-            ),
-            const SizedBox(width: 16),
-            _buildPositionItem(1, '滚动'),
-            const SizedBox(width: 5),
-            _buildPositionItem(5, '顶部'),
-            const SizedBox(width: 5),
-            _buildPositionItem(4, '底部'),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '弹幕颜色',
-              style: TextStyle(
-                fontSize: 15,
-                color: theme.colorScheme.onSurface,
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '弹幕颜色',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  _buildColorPanel,
+                ],
               ),
-            ),
-            const SizedBox(width: 16),
-            _buildColorPanel,
-          ],
+            ],
+          ),
         ),
       ],
     ),
@@ -353,28 +358,25 @@ class _SendDanmakuPanelState extends CommonTextPubPageState<SendDanmakuPanel> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Obx(
-              () => TextField(
-                controller: editController,
-                autofocus: false,
-                readOnly: readOnly.value,
-                inputFormatters: [
-                  LengthLimitingTextInputFormatter(100),
-                ],
-                onChanged: onChanged,
-                textInputAction: TextInputAction.send,
-                onSubmitted: onSubmitted,
-                focusNode: focusNode,
-                decoration: InputDecoration(
-                  hintText: "输入弹幕内容",
-                  border: InputBorder.none,
-                  hintStyle: TextStyle(
-                    fontSize: 15,
-                    color: theme.colorScheme.outline,
-                  ),
+            child: TextField(
+              controller: editController,
+              autofocus: false,
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(100),
+              ],
+              onChanged: onChanged,
+              textInputAction: TextInputAction.send,
+              onSubmitted: onSubmitted,
+              focusNode: focusNode,
+              decoration: InputDecoration(
+                hintText: "输入弹幕内容",
+                border: InputBorder.none,
+                hintStyle: TextStyle(
+                  fontSize: 15,
+                  color: theme.colorScheme.outline,
                 ),
-                style: theme.textTheme.bodyLarge,
               ),
+              style: theme.textTheme.bodyLarge,
             ),
           ),
           Obx(

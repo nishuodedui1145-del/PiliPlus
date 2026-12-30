@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/loading_widget.dart';
+import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/sliver/sliver_pinned_header.dart';
 import 'package:PiliPlus/common/widgets/view_insets_safe_area.dart';
@@ -12,7 +12,6 @@ import 'package:PiliPlus/models_new/dynamic/dyn_mention/item.dart';
 import 'package:PiliPlus/pages/dynamics_mention/controller.dart';
 import 'package:PiliPlus/pages/dynamics_mention/widgets/item.dart';
 import 'package:PiliPlus/pages/search/controller.dart' show DebounceStreamState;
-import 'package:PiliPlus/utils/extension/context_ext.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:get/get.dart';
@@ -40,21 +39,21 @@ class DynMentionPanel extends StatefulWidget {
       context: Get.context!,
       useSafeArea: true,
       isScrollControlled: true,
-      constraints: BoxConstraints(
-        maxWidth: min(600, context.mediaQueryShortestSide),
-      ),
-      builder: (context) => DraggableScrollableSheet(
-        expand: false,
-        snap: true,
-        minChildSize: 0,
-        maxChildSize: 1,
-        initialChildSize: offset == 0 ? 0.65 : 1,
-        initialScrollOffset: offset,
-        snapSizes: const [0.65],
-        builder: (context, scrollController) => DynMentionPanel(
-          scrollController: scrollController,
-          onCachePos: onCachePos,
-          top: top,
+      constraints: const BoxConstraints(),
+      builder: (context) => ModalBottomSheetLayout.width(
+        child: DraggableScrollableSheet(
+          expand: false,
+          snap: true,
+          minChildSize: 0,
+          maxChildSize: 1,
+          initialChildSize: offset == 0 ? 0.65 : 1,
+          initialScrollOffset: offset,
+          snapSizes: const [0.65],
+          builder: (context, scrollController) => DynMentionPanel(
+            scrollController: scrollController,
+            onCachePos: onCachePos,
+            top: top,
+          ),
         ),
       ),
     );

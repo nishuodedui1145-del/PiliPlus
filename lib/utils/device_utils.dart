@@ -9,6 +9,8 @@ import 'package:win32/win32.dart' as kernel32;
 abstract final class DeviceUtils {
   static final int sdkInt = AndroidHelper.sdkInt();
 
+  static final isChromeOS = Platform.isAndroid && AndroidHelper.isChromeOS;
+
   static bool get isTablet {
     return size.shortestSide >= 600;
   }
@@ -36,5 +38,9 @@ abstract final class DeviceUtils {
     }
   }
 
-  static const desktopMinSize = nativeapi.Size(width: 400, height: 720);
+  // Linux 的 workArea 不含顶栏、窗口间隙与标题栏，固定 400×720 的最小
+  // 尺寸会把窗口顶出屏幕（Wayland 平铺合成器尤其明显）。其余平台维持原行为。
+  static nativeapi.Size get desktopMinSize => Platform.isLinux
+      ? const nativeapi.Size(width: 0, height: 0)
+      : const nativeapi.Size(width: 400, height: 720);
 }

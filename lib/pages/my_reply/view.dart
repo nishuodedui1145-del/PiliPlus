@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
 import 'package:PiliPlus/common/widgets/dialog/export_import.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
@@ -5,13 +7,13 @@ import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
+import 'package:PiliPlus/pages/article/view.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/pages/video/reply_reply/view.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
-import 'package:PiliPlus/utils/reply_scheme_helper.dart';
 import 'package:PiliPlus/utils/reply_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -27,6 +29,12 @@ class MyReply extends StatefulWidget {
 
   @override
   State<MyReply> createState() => _MyReplyState();
+
+  static Map<String, Uint8List> json2ReplyProto(List<dynamic> list) => {
+    for (var e in list)
+      e['id'].toString(): (ReplyInfo.create()..mergeFromProto3Json(e))
+          .writeToBuffer(),
+  };
 }
 
 class _MyReplyState extends State<MyReply> with DynMixin {
@@ -87,7 +95,7 @@ class _MyReplyState extends State<MyReply> with DynMixin {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           _replies.isNotEmpty
-              ? ViewSliverSafeArea(
+              ? ViewSliverSafeArea.all(
                   sliver: SliverMasonryGrid(
                     crossAxisSpacing: 4,
                     gridDelegate: dynGridDelegate,
@@ -95,7 +103,7 @@ class _MyReplyState extends State<MyReply> with DynMixin {
                       childCount: _replies.length,
                       (context, index) => ReplyItemGrpc(
                         replyLevel: 0,
-                        needDivider: false,
+                        needsDivider: false,
                         replyItem: _replies[index],
                         replyReply: _replyReply,
                         onDelete: (_, _) => _onDelete(index),
@@ -129,16 +137,11 @@ class _MyReplyState extends State<MyReply> with DynMixin {
           secondRpId: secondRpId,
         );
       case 12:
-        PageUtils.toDupNamed(
-          '/articlePage',
-          parameters: {
-            'id': replyInfo.oid.toString(),
-            'type': 'read',
-          },
-          arguments: {
-            rootRpIdKey: rootRpId,
-            secondRpIdKey: ?secondRpId,
-          },
+        ArticlePage.toArticlePage(
+          id: replyInfo.oid.toString(),
+          type: .read,
+          rootRpId: rootRpId,
+          secondRpId: secondRpId,
         );
       case _:
         if (BiliUtils.isDynOrArticle(type)) {
@@ -217,11 +220,7 @@ class _MyReplyState extends State<MyReply> with DynMixin {
   }
 
   Future<void> _onImport(List<dynamic> list) async {
-    await GStorage.reply!.putAll({
-      for (var e in list)
-        e['id'].toString(): (ReplyInfo.create()..mergeFromProto3Json(e))
-            .writeToBuffer(),
-    });
+    await GStorage.reply!.putAll(MyReply.json2ReplyProto(list));
     if (mounted) {
       _initReply();
       setState(() {});

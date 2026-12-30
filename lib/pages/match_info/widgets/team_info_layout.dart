@@ -1,3 +1,20 @@
+/*
+ * This file is part of PiliPlus
+ *
+ * PiliPlus is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * PiliPlus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with PiliPlus.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import 'dart:math' as math;
 
 import 'package:PiliPlus/common/widgets/slotted_layout_helper.dart';
@@ -34,7 +51,7 @@ class TeamInfoLayout
   Iterable<TeamInfoType> get slots => TeamInfoType.values;
 }
 
-const _spacing = 30.0;
+const _spacing = 40.0;
 
 class RenderTeamInfoLayout extends RenderBox
     with
@@ -72,7 +89,13 @@ class RenderTeamInfoLayout extends RenderBox
     double dx = maxWidth > width ? 0 : (maxWidth - width) / 2;
     setOffset(
       home,
-      Offset(dx, (height - homeSize.height) / 2),
+      Offset(
+        dx +
+            (maxTeamWidth > homeSize.width
+                ? (maxTeamWidth - homeSize.width) / 2
+                : 0),
+        (height - homeSize.height) / 2,
+      ),
     );
     dx += maxTeamWidth + _spacing;
     setOffset(
@@ -82,7 +105,12 @@ class RenderTeamInfoLayout extends RenderBox
         (height - statusSize.height) / 2,
       ),
     );
-    dx += maxTeamWidth + _spacing;
+    dx +=
+        statusSize.width +
+        _spacing +
+        (maxTeamWidth > awaySize.width
+            ? (maxTeamWidth - awaySize.width) / 2
+            : 0);
     setOffset(
       away,
       Offset(

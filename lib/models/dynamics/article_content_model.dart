@@ -1,10 +1,16 @@
 import 'package:PiliPlus/common/style.dart' as common_style;
+import 'package:PiliPlus/models/dynamics/eva3_comment.dart';
 import 'package:PiliPlus/models/dynamics/eva3_opus.dart';
+import 'package:PiliPlus/models/dynamics/eva3_toy.dart';
+import 'package:PiliPlus/models/dynamics/eva3_user.dart';
 import 'package:PiliPlus/models/dynamics/eva3_video.dart';
+import 'package:PiliPlus/models/dynamics/eva3_vote.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/models/dynamics/vote_model.dart';
 import 'package:PiliPlus/utils/color_utils.dart';
 import 'package:PiliPlus/utils/parse_int.dart';
+import 'package:PiliPlus/utils/parse_string.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, Brightness;
 
 class ArticleContentModel {
   int? align;
@@ -17,6 +23,7 @@ class ArticleContentModel {
   Code? code;
   L1st? list;
   Text? heading;
+  Blockquote? blockquote;
 
   ArticleContentModel.fromJson(Map<String, dynamic> json) {
     align = json['align'];
@@ -31,6 +38,19 @@ class ArticleContentModel {
     code = json['code'] == null ? null : Code.fromJson(json['code']);
     list = json['list'] == null ? null : L1st.fromJson(json['list']);
     heading = json['heading'] == null ? null : Text.fromJson(json['heading']);
+    blockquote = json['blockquote'] == null
+        ? null
+        : Blockquote.fromJson(json['blockquote']);
+  }
+}
+
+class Blockquote {
+  List<ArticleContentModel>? children;
+
+  Blockquote.fromJson(Map<String, dynamic> json) {
+    children = (json['children'] as List?)
+        ?.map((e) => ArticleContentModel.fromJson(e))
+        .toList();
   }
 }
 
@@ -43,18 +63,22 @@ class Pic {
   num? size;
   String? liveUrl;
   bool? isLongPic;
+  String? comment;
 
   Pic.fromJson(Map<String, dynamic> json) {
     url = json['url'];
-    width = (json['width'] as num?)?.toDouble();
-    height = (json['height'] as num?)?.toDouble();
-    size = json['size'];
+    width = parseDimension(json['width']);
+    height = parseDimension(json['height']);
+    if (json['size'] case num size) {
+      this.size = size * 1024;
+    }
     pics = (json['pics'] as List?)?.map((item) => Pic.fromJson(item)).toList();
     style = json['style'];
     liveUrl = json['live_url'];
     if (width != null && height != null) {
       isLongPic = (height! / width!) > common_style.Style.imgMaxRatio;
     }
+    comment = nonNullOrEmptyString(json['comment']);
   }
 }
 
@@ -96,6 +120,7 @@ class Text {
 class Node {
   int? nodeType;
   Word? word;
+  Link? link;
   Rich? rich;
   Formula? formula;
   String? type;
@@ -103,6 +128,7 @@ class Node {
   Node.fromJson(Map<String, dynamic> json) {
     nodeType = json['node_type'];
     word = json['word'] == null ? null : Word.fromJson(json['word']);
+    link = json['link'] == null ? null : Link.fromJson(json['link']);
     rich = json['rich'] == null ? null : Rich.fromJson(json['rich']);
     formula = json['formula'] == null
         ? null
@@ -119,11 +145,45 @@ class Formula {
   }
 }
 
+class Link {
+  String? showText;
+  String? link;
+  Style? style;
+
+  Link.fromJson(Map<String, dynamic> json) {
+    showText = json['show_text'];
+    link = json['link'];
+    style = json['style'] == null ? null : Style.fromJson(json['style']);
+  }
+
+  double get effectiveFontSize => _fontLevel2Size(style?.fontLevel);
+}
+
+int? _parseColor(dynamic rawColor) {
+  if (rawColor is! String) return null;
+  try {
+    if (rawColor.startsWith('#')) {
+      return ColourUtils.parse2Int(rawColor);
+    } else if (rawColor.startsWith('var')) {
+      // "var(--Re6, #E23D3D)"
+      return ColourUtils.parse2Int(
+        rawColor.substring(rawColor.length - 8, rawColor.length - 1),
+      );
+    }
+  } catch (_) {
+    if (kDebugMode) throw rawColor;
+  }
+  return null;
+}
+
 class Word {
   String? words;
   double? fontSize;
   Style? style;
   int? color;
+  int? darkColor;
+  int? adaptiveColor(Brightness brightness) =>
+      brightness == .dark ? darkColor ?? color : color;
   String? fontLevel;
 
   Word.fromJson(Map<String, dynamic> json) {
@@ -132,10 +192,8 @@ class Word {
       fontSize = rawSize.toDouble();
     }
     style = json['style'] == null ? null : Style.fromJson(json['style']);
-    if (json['color'] case final String rawColor
-        when rawColor.startsWith('#')) {
-      color = ColourUtils.parse2Int(rawColor);
-    }
+    color = _parseColor(json['color']);
+    darkColor = _parseColor(json['dark_color']);
     fontLevel = json['font_level'];
   }
 
@@ -144,8 +202,14 @@ class Word {
   //   "regular" → 16px（与旧版 HTML 专栏基准一致）
   //   其余/null → 同 regular
   double get effectiveFontSize =>
-      fontSize ?? (fontLevel == 'small' ? 13.0 : 16.0);
+      fontSize ?? _fontLevel2Size(style?.fontLevel ?? fontLevel);
 }
+
+double _fontLevel2Size(String? fontLevel) => switch (fontLevel) {
+  'small' => 13.0,
+  'xxLarge' => 24.0,
+  _ => 16.0, // 'regular'
+};
 
 class Style {
   Style({
@@ -156,11 +220,15 @@ class Style {
   bool? bold;
   bool? italic;
   bool? strikethrough;
+  String? fontLevel;
+
+  double get fontSize => _fontLevel2Size(fontLevel);
 
   Style.fromJson(Map<String, dynamic> json) {
     bold = json['bold'];
     italic = json['italic'];
     strikethrough = json['strikethrough'];
+    fontLevel = json['font_level'];
   }
 }
 
@@ -219,7 +287,11 @@ class Card {
   Goods? goods;
   Eva3Video? eva3Video;
   Eva3Opus? eva3Opus;
-  // archive, match, reserve, upower_lottery, eva3_comment, eva3_user, eva3_vote
+  Eva3User? eva3User;
+  Eva3Toy? eva3Toy;
+  Eva3Vote? eva3Vote;
+  Eva3Comment? eva3Comment;
+  // archive, match, reserve, upower_lottery
 
   Card.fromJson(Map<String, dynamic> json) {
     oid = json['oid'];
@@ -240,6 +312,18 @@ class Card {
     eva3Opus = json['eva3_opus'] == null
         ? null
         : Eva3Opus.fromJson(json['eva3_opus']);
+    eva3User = json['eva3_user'] == null
+        ? null
+        : Eva3User.fromJson(json['eva3_user']);
+    eva3Toy = json['eva3_toy'] == null
+        ? null
+        : Eva3Toy.fromJson(json['eva3_toy']);
+    eva3Vote = json['eva3_vote'] == null
+        ? null
+        : Eva3Vote.fromJson(json['eva3_vote']);
+    eva3Comment = json['eva3_comment'] == null
+        ? null
+        : Eva3Comment.fromJson(json['eva3_comment']);
   }
 }
 

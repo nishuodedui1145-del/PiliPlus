@@ -5,8 +5,11 @@ import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/loading_widget.dart';
 import 'package:PiliPlus/common/widgets/selection_text.dart';
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -105,7 +108,6 @@ class _LogsPageState extends State<LogsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final padding = MediaQuery.viewPaddingOf(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('日志'),
@@ -158,11 +160,9 @@ class _LogsPageState extends State<LogsPage> {
         ],
       ),
       body: logsContent.isNotEmpty || _deviceInfo != null
-          ? Padding(
-              padding: EdgeInsets.only(
-                left: padding.left + 12,
-                right: padding.right + 12,
-              ),
+          ? ViewSafeArea.horizontal(
+              minLeft: 12,
+              minRight: 12,
               child: CustomScrollView(
                 slivers: [
                   if (_deviceInfo != null)
@@ -172,15 +172,13 @@ class _LogsPageState extends State<LogsPage> {
                         child: _InfoCard(info: _deviceInfo!),
                       ),
                     ),
-                  SliverPadding(
-                    padding: EdgeInsets.only(bottom: padding.bottom + 100),
-                    sliver: SliverList.separated(
-                      itemCount: logsContent.length,
-                      itemBuilder: (context, index) =>
-                          _ReportCard(report: logsContent[index]),
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    ),
+                  SliverList.separated(
+                    itemCount: logsContent.length,
+                    itemBuilder: (context, index) =>
+                        _ReportCard(report: logsContent[index]),
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
                   ),
+                  const ViewSliverSafeArea.bottom(),
                 ],
               ),
             )
@@ -201,6 +199,7 @@ class _InfoCard extends StatelessWidget {
   const _InfoCard({required this.info});
 
   Widget _buildMapSection(
+    FontWeight bold,
     Color color,
     String title,
     Map<String, dynamic> map,
@@ -216,7 +215,7 @@ class _InfoCard extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           title,
-          style: TextStyle(fontWeight: .bold, color: color, fontSize: 15),
+          style: TextStyle(fontWeight: bold, color: color, fontSize: 15),
         ),
         ...map.entries.map(
           (entry) => Text.rich(
@@ -224,7 +223,7 @@ class _InfoCard extends StatelessWidget {
               children: [
                 TextSpan(
                   text: '• ${entry.key}: ',
-                  style: const TextStyle(fontWeight: FontWeight.w500),
+                  style: TextStyle(fontWeight: bold),
                 ),
                 TextSpan(
                   text: entry.value.toString(),
@@ -239,7 +238,9 @@ class _InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = ColorScheme.of(context);
+    final theme = Theme.of(context);
+    final bold = theme.bold;
+    final colorScheme = theme.colorScheme;
     return _card([
       Row(
         children: [
@@ -249,10 +250,10 @@ class _InfoCard extends StatelessWidget {
             color: colorScheme.primary,
           ),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
               '相关信息',
-              style: TextStyle(fontWeight: .bold, fontSize: 15),
+              style: TextStyle(fontWeight: theme.bold, fontSize: 15),
               maxLines: 1,
               overflow: .ellipsis,
             ),
@@ -296,9 +297,9 @@ class _InfoCard extends StatelessWidget {
         ],
       ),
       if (info.isExpanded) ...[
-        _buildMapSection(colorScheme.primary, '设备信息', info.item.$1),
-        _buildMapSection(colorScheme.primary, '应用信息', info.item.$2),
-        _buildMapSection(colorScheme.primary, '编译信息', info.item.$3),
+        _buildMapSection(bold, colorScheme.primary, '设备信息', info.item.$1),
+        _buildMapSection(bold, colorScheme.primary, '应用信息', info.item.$2),
+        _buildMapSection(bold, colorScheme.primary, '编译信息', info.item.$3),
       ],
     ]);
   }
@@ -311,7 +312,8 @@ class _ReportCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = ColorScheme.of(context);
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     late final stackTrace = PrettyLogPrinter.formatStackString(
       report.item.stackTrace?.toString(),
       -1,
@@ -328,7 +330,7 @@ class _ReportCard extends StatelessWidget {
               children: [
                 Text(
                   report.item.error.toString(),
-                  style: const TextStyle(fontWeight: .bold, fontSize: 15),
+                  style: TextStyle(fontWeight: theme.bold, fontSize: 15),
                   maxLines: 2,
                   overflow: .ellipsis,
                 ),
@@ -377,7 +379,7 @@ class _ReportCard extends StatelessWidget {
         Text(
           '错误详情',
           style: TextStyle(
-            fontWeight: FontWeight.bold,
+            fontWeight: theme.bold,
             color: colorScheme.error,
             fontSize: 15,
           ),
@@ -404,7 +406,7 @@ class _ReportCard extends StatelessWidget {
           Text(
             '堆栈跟踪',
             style: TextStyle(
-              fontWeight: FontWeight.bold,
+              fontWeight: theme.bold,
               color: colorScheme.error,
               fontSize: 15,
             ),
@@ -426,7 +428,7 @@ class _ReportCard extends StatelessWidget {
                         style: i.contains('(package:${Constants.appName}')
                             ? TextStyle(
                                 color: colorScheme.onSurface,
-                                fontWeight: .w600,
+                                fontWeight: theme.bold,
                               )
                             : TextStyle(color: colorScheme.onSurfaceVariant),
                       ),

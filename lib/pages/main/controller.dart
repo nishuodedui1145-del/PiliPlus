@@ -3,8 +3,8 @@ import 'dart:math' as math;
 
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/grpc/dyn.dart';
+import 'package:PiliPlus/grpc/im.dart';
 import 'package:PiliPlus/http/loading_state.dart';
-import 'package:PiliPlus/http/msg.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
 import 'package:PiliPlus/models/common/home_tab_type.dart';
 import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
@@ -20,7 +20,6 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/update.dart';
-import 'package:collection/collection.dart';
 import 'package:easy_debounce/easy_throttle.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -36,7 +35,8 @@ class MainController extends GetxController
   RxBool? showBottomBar;
   late final bool hideBottomBar;
   late final barHideType = Pref.barHideType;
-  bool useBottomNav = false;
+  bool isPortrait = true;
+  bool get useBottomNav => !useSideBar && isPortrait;
   late dynamic controller;
   final RxInt selectedIndex = 0.obs;
 
@@ -51,7 +51,7 @@ class MainController extends GetxController
   late bool hasHome = false;
   late final homeController = Get.putOrFind(HomeController.new);
 
-  late final disableLikeMsg = Pref.disableLikeMsg;
+  late bool disableLikeMsg = Pref.disableLikeMsg;
   late DynamicBadgeMode msgBadgeMode = Pref.msgBadgeMode;
   late Set<MsgUnReadType> msgUnReadTypes = Pref.msgUnReadTypeV2;
   late final RxnString msgUnReadCount = RxnString(null);
@@ -60,6 +60,7 @@ class MainController extends GetxController
   final enableMYBar = Pref.enableMYBar;
   final floatingNavBar = Pref.floatingNavBar;
   final useSideBar = Pref.useSideBar;
+  final hideSideBarLabel = Pref.hideSideBarLabel;
   final mainTabBarView = Pref.mainTabBarView;
   late final optTabletNav = Pref.optTabletNav;
 
@@ -117,51 +118,6 @@ class MainController extends GetxController
     }
   }
 
-  Future<int> _msgUnread() async {
-    if (msgUnReadTypes.contains(MsgUnReadType.pm)) {
-      final res = await MsgHttp.msgUnread();
-      if (res case Success(:final response)) {
-        return response.followUnread +
-            response.unfollowUnread +
-            response.bizMsgFollowUnread +
-            response.bizMsgUnfollowUnread +
-            response.unfollowPushMsg +
-            response.customUnread;
-      }
-    }
-    return 0;
-  }
-
-  Future<int> _msgFeedUnread() async {
-    int count = 0;
-    final remainTypes = Set<MsgUnReadType>.from(msgUnReadTypes)
-      ..remove(MsgUnReadType.pm);
-    if (remainTypes.isNotEmpty) {
-      final res = await MsgHttp.msgFeedUnread();
-      if (res case Success(:final response)) {
-        for (final item in remainTypes) {
-          switch (item) {
-            case MsgUnReadType.pm:
-              break;
-            case MsgUnReadType.reply:
-              count += response.reply;
-              break;
-            case MsgUnReadType.at:
-              count += response.at;
-              break;
-            case MsgUnReadType.like:
-              if (!disableLikeMsg) count += response.like;
-              break;
-            case MsgUnReadType.sysMsg:
-              count += response.sysMsg;
-              break;
-          }
-        }
-      }
-    }
-    return count;
-  }
-
   void clearUnreadMsg() {
     msgUnReadCount.value = null;
   }
@@ -170,14 +126,36 @@ class MainController extends GetxController
     if (!accountService.isLogin.value ||
         !hasHome ||
         msgUnReadTypes.isEmpty ||
-        msgBadgeMode == DynamicBadgeMode.hidden) {
+        msgBadgeMode == .hidden) {
       clearUnreadMsg();
       return;
     }
 
-    final res = await Future.wait([_msgUnread(), _msgFeedUnread()]);
-
-    final count = res.sum;
+    int count = 0;
+    final res = await ImGrpc.getTotalUnread();
+    if (res case Success(:final response)) {
+      final msgUnread = response.msgFeedUnread.unread;
+      for (final item in msgUnReadTypes) {
+        switch (item) {
+          case .pm:
+            final pmUnread = response.sessionSingleUnread;
+            count += (pmUnread.followUnread + pmUnread.unfollowUnread).toInt();
+            break;
+          case .reply:
+            count += msgUnread['reply']?.toInt() ?? 0;
+            break;
+          case .at:
+            count += msgUnread['at']?.toInt() ?? 0;
+            break;
+          case .like:
+            if (!disableLikeMsg) count += msgUnread['like']?.toInt() ?? 0;
+            break;
+          case .sysMsg:
+            count += msgUnread['sys_msg']?.toInt() ?? 0;
+            break;
+        }
+      }
+    }
 
     final countStr = count == 0
         ? null
@@ -278,7 +256,7 @@ class MainController extends GetxController
     } else {
       Get.to(
         const Material(
-          child: ViewSafeArea(
+          child: ViewSafeArea.horizontal(
             top: true,
             child: MinePage(showBackBtn: true),
           ),
@@ -311,8 +289,8 @@ class MainController extends GetxController
           'topOrRefresh',
           const Duration(milliseconds: 500),
           () => switch (currentNav) {
-            .home => homeController.onRefresh(),
-            .dynamics => dynamicController.onRefresh(),
+            .home => homeController.showRefresh(),
+            .dynamics => dynamicController.showRefresh(),
             .mine => null,
           },
         );
@@ -337,7 +315,7 @@ class MainController extends GetxController
     if (navigationBars[selectedIndex.value] == NavigationBarType.home &&
         homeController.tabs[homeController.tabController.index] ==
             HomeTabType.rcmd) {
-      homeController.onRefresh();
+      homeController.showRefresh();
       return true;
     }
     return false;

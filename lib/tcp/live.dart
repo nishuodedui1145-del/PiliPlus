@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/services/logger.dart';
-import 'package:brotli/brotli.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -47,8 +47,12 @@ class PackageHeaderRes extends PackageHeader {
   final int totalSize;
   final int headerSize;
 
+  /// 固定头长度：totalSize(4) + headerSize(2) + protocolVer(2)
+  /// + operationCode(4) + seq(4)，即读取 seq 至少需要 16 字节。
+  static const int fixedHeaderSize = 0x10;
+
   static PackageHeaderRes? fromBytesData(Uint8List data) {
-    if (data.length < 10) {
+    if (data.length < fixedHeaderSize) {
       logger.w('数据不足以解析PackageHeader');
       return null;
     }
@@ -59,6 +63,17 @@ class PackageHeaderRes extends PackageHeader {
     final protocolVer = byteData.getUint16(6, Endian.big);
     final operationCode = byteData.getUint32(8, Endian.big);
     final seq = byteData.getUint32(12, Endian.big);
+
+    if (headerSize < fixedHeaderSize || headerSize > data.length) {
+      logger.w('PackageHeader 头长非法: headerSize=$headerSize len=${data.length}');
+      return null;
+    }
+    if (totalSize < headerSize) {
+      logger.w(
+        'PackageHeader 总长非法: totalSize=$totalSize headerSize=$headerSize',
+      );
+      return null;
+    }
 
     return PackageHeaderRes(
       totalSize: totalSize,
@@ -294,7 +309,7 @@ class LiveMessageStream {
             decompressedData = _zlib.convert(Uint8List.sublistView(data, 0x10));
             break;
           case 3:
-            decompressedData = const BrotliDecoder().convert(
+            decompressedData = Request.brotli.convert(
               Uint8List.sublistView(data, 0x10),
             );
           //debugPrint('Body: ${utf8.decode()}');

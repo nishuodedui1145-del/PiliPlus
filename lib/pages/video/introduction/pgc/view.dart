@@ -1,20 +1,23 @@
-import 'dart:math';
-
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/badge.dart';
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
+import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/image_viewer/hero.dart';
+import 'package:PiliPlus/common/widgets/sliver/sliver_constrained_cross_axis.dart';
 import 'package:PiliPlus/common/widgets/stat/stat.dart';
 import 'package:PiliPlus/models/common/image_preview_type.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
 import 'package:PiliPlus/models_new/pgc/pgc_info_model/result.dart';
 import 'package:PiliPlus/models_new/pgc/pgc_info_model/stat.dart';
+import 'package:PiliPlus/models_new/video/video_detail/episode.dart';
+import 'package:PiliPlus/models_new/video/video_tag/data.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
-import 'package:PiliPlus/pages/video/introduction/pgc/widgets/pgc_panel.dart';
+import 'package:PiliPlus/pages/video/introduction/pgc/widgets/episode.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/widgets/season.dart';
+import 'package:PiliPlus/pages/video/introduction/pgc/widgets/section.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/action_item.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
@@ -23,11 +26,15 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
+typedef ShowIntroDetail = Function(
+  PgcInfoModel videoDetail,
+  List<VideoTagItem>? videoTags,
+);
+
 class PgcIntroPage extends StatefulWidget {
   final String heroTag;
-  final Function showEpisodes;
-  final Function showIntroDetail;
-  final double maxWidth;
+  final ShowEpisodes showEpisodes;
+  final ShowIntroDetail showIntroDetail;
   final bool isPortrait;
 
   const PgcIntroPage({
@@ -35,7 +42,6 @@ class PgcIntroPage extends StatefulWidget {
     required this.heroTag,
     required this.showEpisodes,
     required this.showIntroDetail,
-    required this.maxWidth,
     required this.isPortrait,
   });
 
@@ -55,7 +61,7 @@ class _PgcIntroPageState extends State<PgcIntroPage> {
       PgcIntroController.new,
       tag: widget.heroTag,
     );
-    videoDetailCtr = Get.find<VideoDetailController>(tag: widget.heroTag);
+    videoDetailCtr = introController.videoDetailCtr;
   }
 
   @override
@@ -90,7 +96,6 @@ class _PgcIntroPageState extends State<PgcIntroPage> {
               Padding(
                 padding: const .only(top: 5),
                 child: SeasonPanel(
-                  seasons: item.seasons!,
                   pgcController: introController,
                   onSeasonChanged: () {
                     if (mounted) setState(() {});
@@ -99,15 +104,18 @@ class _PgcIntroPageState extends State<PgcIntroPage> {
               ),
             // 番剧分集
             if (item.hasEpisodes)
-              PgcPanel(
-                heroTag: widget.heroTag,
-                pages: item.episodes!,
-                cid: videoDetailCtr.cid.value,
-                onChangeEpisode: introController.onChangeEpisode,
+              EpisodePanel(
+                pgcController: introController,
                 showEpisodes: widget.showEpisodes,
-                newEp: item.newEp,
+                onChangeEpisode: introController.onChangeEpisode,
               ),
           ],
+          if (item.hasSections)
+            SectionPanel(
+              pgcController: introController,
+              showEpisodes: widget.showEpisodes,
+              onChangeEpisode: introController.onChangeEpisode,
+            ),
         ],
       ),
     );
@@ -131,23 +139,29 @@ class _PgcIntroPageState extends State<PgcIntroPage> {
   Widget? _buildBrief(PgcInfoModel item) {
     final img = item.brief?.img;
     if (img != null && img.isNotEmpty) {
-      final maxWidth = widget.maxWidth - 24;
-      double padding = max(0, maxWidth - 400);
-      final imgWidth = maxWidth - padding;
-      padding = padding / 2;
       return SliverPadding(
-        padding: .only(top: 10, left: padding, right: padding),
-        sliver: SliverMainAxisGroup(
-          slivers: img.map((e) {
-            return SliverToBoxAdapter(
-              child: NetworkImgLayer(
-                type: .emote,
-                src: e.url,
-                width: imgWidth,
-                height: imgWidth * e.aspectRatio,
-              ),
-            );
-          }).toList(),
+        padding: const .only(top: 10),
+        sliver: CenteredSliverConstrainedCrossAxis(
+          maxExtent: 400,
+          sliver: SliverList.builder(
+            itemCount: img.length,
+            itemBuilder: (context, index) {
+              final item = img[index];
+              return GestureDetector(
+                onTap: () => PageUtils.imageView(
+                  initialPage: index,
+                  imgList: img.map((e) => SourceModel(url: e.url!)).toList(),
+                ),
+                child: AspectRatio(
+                  aspectRatio: 1 / item.aspectRatio,
+                  child: NetworkImgLayer.adaptive(
+                    type: .emote,
+                    src: item.url,
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       );
     }
@@ -439,6 +453,12 @@ class _PgcIntroPageState extends State<PgcIntroPage> {
               semanticsLabel: '收藏',
               text: NumUtils.numFormat(stat.favorite),
             ),
+          ),
+          ActionItem(
+            icon: const Icon(CustomIcons.download),
+            onTap: () => videoDetailCtr.onDownload(context),
+            text: '缓存',
+            semanticsLabel: '缓存',
           ),
           Obx(
             () => ActionItem(

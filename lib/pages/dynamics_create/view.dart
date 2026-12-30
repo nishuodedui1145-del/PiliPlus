@@ -3,10 +3,10 @@ import 'dart:math' show max;
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/button/toolbar_icon_button.dart';
-import 'package:PiliPlus/common/widgets/custom_icon.dart';
 import 'package:PiliPlus/common/widgets/draggable_sheet/dyn.dart';
 import 'package:PiliPlus/common/widgets/flutter/text_field/controller.dart';
 import 'package:PiliPlus/common/widgets/flutter/text_field/text_field.dart';
+import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart'
     show platformClampingPhysics;
@@ -28,7 +28,7 @@ import 'package:PiliPlus/pages/emote/controller.dart';
 import 'package:PiliPlus/pages/emote/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
-import 'package:PiliPlus/utils/extension/context_ext.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:collection/collection.dart';
@@ -224,7 +224,7 @@ class _CreateDynPanelState extends CommonRichTextPubPageState<CreateDynPanel> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: TextField(
                   controller: _titleEditCtr,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  style: TextStyle(fontWeight: theme.bold),
                   decoration: InputDecoration(
                     hintText: '标题，选填20字',
                     isDense: true,
@@ -235,7 +235,7 @@ class _CreateDynPanelState extends CommonRichTextPubPageState<CreateDynPanel> {
                       borderSide: BorderSide.none,
                     ),
                     hintStyle: TextStyle(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: theme.bold,
                       color: theme.colorScheme.outline.withValues(alpha: 0.7),
                     ),
                   ),
@@ -350,7 +350,7 @@ class _CreateDynPanelState extends CommonRichTextPubPageState<CreateDynPanel> {
         Center(
           child: Text(
             _isEdit ? '编辑动态' : '发布动态',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            style: TextStyle(fontSize: 15, fontWeight: theme.bold),
           ),
         ),
         Align(
@@ -583,7 +583,7 @@ class _CreateDynPanelState extends CommonRichTextPubPageState<CreateDynPanel> {
 
   @override
   Widget buildMorePanel() {
-    double height = context.isTablet ? 300 : 170;
+    double height = MediaQuery.isTabletOf(context) ? 300 : 170;
     final keyboardHeight = controller.keyboardHeight;
     if (keyboardHeight != 0) {
       height = max(height, keyboardHeight);
@@ -697,28 +697,25 @@ class _CreateDynPanelState extends CommonRichTextPubPageState<CreateDynPanel> {
     selected: false,
   );
 
-  Widget _buildEditWidget() => Obx(
-    () => RichTextField(
-      key: key,
-      controller: editController,
-      minLines: 4,
-      maxLines: null,
-      focusNode: focusNode,
-      readOnly: readOnly.value,
-      onChanged: onChanged,
-      onSubmitted: onSubmitted,
-      decoration: InputDecoration(
-        hintText: '说点什么吧',
-        visualDensity: .standard,
-        hintStyle: TextStyle(color: theme.colorScheme.outline),
-        border: const OutlineInputBorder(
-          borderSide: BorderSide.none,
-          gapPadding: 0,
-        ),
-        contentPadding: EdgeInsets.zero,
+  Widget _buildEditWidget() => RichTextField(
+    key: key,
+    controller: editController,
+    minLines: 4,
+    maxLines: null,
+    focusNode: focusNode,
+    onChanged: onChanged,
+    onSubmitted: onSubmitted,
+    decoration: InputDecoration(
+      hintText: '说点什么吧',
+      visualDensity: .standard,
+      hintStyle: TextStyle(color: theme.colorScheme.outline),
+      border: const OutlineInputBorder(
+        borderSide: BorderSide.none,
+        gapPadding: 0,
       ),
-      // inputFormatters: [LengthLimitingTextInputFormatter(1000)],
+      contentPadding: EdgeInsets.zero,
     ),
+    // inputFormatters: [LengthLimitingTextInputFormatter(1000)],
   );
 
   @override

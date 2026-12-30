@@ -6,10 +6,13 @@ import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/loading_widget.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart' show tabBarView;
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
 import 'package:PiliPlus/models_new/upower_rank/rank_info.dart';
 import 'package:PiliPlus/pages/member_upower_rank/controller.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/extension/widget_ext.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart' hide ListTile;
@@ -70,15 +73,13 @@ class _UpowerRankPageState extends State<UpowerRankPage>
   Widget build(BuildContext context) {
     super.build(context);
     final theme = Theme.of(context);
-    final padding = MediaQuery.viewPaddingOf(context);
     final child = refreshIndicator(
       onRefresh: _controller.onRefresh,
       child: CustomScrollView(
         controller: _controller.scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverPadding(
-            padding: EdgeInsets.only(bottom: padding.bottom + 100),
+          ViewSliverSafeArea.bottom(
             sliver: Obx(
               () => _buildBody(theme, _controller.loadingState.value),
             ),
@@ -105,8 +106,7 @@ class _UpowerRankPageState extends State<UpowerRankPage>
             const SizedBox(width: 12),
           ],
         ),
-        body: Padding(
-          padding: EdgeInsets.only(left: padding.left, right: padding.right),
+        body: ViewSafeArea.horizontal(
           child: Obx(
             () {
               final tabs = _controller.tabs.value;
@@ -202,7 +202,7 @@ class _UpowerRankPageState extends State<UpowerRankPage>
                             style: TextStyle(
                               fontSize: 16,
                               fontStyle: FontStyle.italic,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: theme.bold,
                               color: switch (index) {
                                 0 => const Color(0xFFfdad13),
                                 1 => const Color(0xFF8aace1),
@@ -233,9 +233,9 @@ class _UpowerRankPageState extends State<UpowerRankPage>
                           children: [
                             TextSpan(
                               text: item.day!.toString(),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14,
-                                fontWeight: FontWeight.bold,
+                                fontWeight: theme.bold,
                               ),
                             ),
                             const TextSpan(

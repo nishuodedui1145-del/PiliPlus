@@ -6,6 +6,8 @@ import 'package:PiliPlus/common/widgets/loading_widget/loading_widget.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/view_insets_safe_area.dart';
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/sponsor_block.dart';
 import 'package:PiliPlus/models/common/sponsor_block/action_type.dart';
@@ -16,7 +18,6 @@ import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/post_panel/popup_menu_text.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
-import 'package:PiliPlus/utils/extension/context_ext.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
@@ -127,7 +128,7 @@ class PostPanel extends CommonSlidePage {
                     FilteringTextInputFormatter.allow(RegExp(r'[\d:.]+')),
                   ],
                 );
-                if (PlatformUtils.isDesktop || context.isTablet) {
+                if (PlatformUtils.isDesktop || MediaQuery.isTabletOf(context)) {
                   res = await showDialog<String>(
                     context: context,
                     builder: (context) => AlertDialog(
@@ -249,10 +250,8 @@ class _PostPanelState extends State<PostPanel>
 
   double currentPos() => plPlayerController.positionInMilliseconds / 1000;
 
-  late double bottom;
-
   @override
-  Widget buildPage(ThemeData theme) {
+  Widget buildPage() {
     return SimpleScaffold(
       appBar: SizedBox(
         height: 45,
@@ -293,14 +292,12 @@ class _PostPanelState extends State<PostPanel>
           ],
         ),
       ),
-      body: enableSlide ? slideList(theme) : buildList(theme),
+      body: enableSlide ? slideList() : buildList(),
       fab: list.isEmpty
           ? null
-          : Padding(
-              padding: .only(
-                right: kFloatingActionButtonMargin,
-                bottom: kFloatingActionButtonMargin + bottom,
-              ),
+          : ViewSafeArea.bottom(
+              minRight: kFloatingActionButtonMargin,
+              minBottom: kFloatingActionButtonMargin,
               child: FloatingActionButton(
                 tooltip: '提交',
                 onPressed: () => showDialog(
@@ -335,22 +332,27 @@ class _PostPanelState extends State<PostPanel>
     super.didChangeDependencies();
     final controller = PrimaryScrollController.of(context);
     _key = ValueKey(controller.hashCode);
-    bottom = MediaQuery.viewPaddingOf(context).bottom;
   }
 
   @override
-  Widget buildList(ThemeData theme) {
+  Widget buildList() {
     if (list.isEmpty) {
       return scrollableError;
     }
-    return ListView.builder(
+    return CustomScrollView(
       key: _key,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.only(bottom: 88 + bottom),
-      itemCount: list.length,
-      itemBuilder: (context, index) {
-        return _buildItem(theme, index, list[index]);
-      },
+      slivers: [
+        ViewSliverSafeArea.bottom(
+          minBottom: 88,
+          sliver: SliverList.builder(
+            itemCount: list.length,
+            itemBuilder: (context, index) {
+              return _buildItem(index, list[index]);
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -376,7 +378,7 @@ class _PostPanelState extends State<PostPanel>
     }
   }
 
-  Widget _buildItem(ThemeData theme, int index, PostSegmentModel item) {
+  Widget _buildItem(int index, PostSegmentModel item) {
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -519,20 +521,20 @@ class _PostPanelState extends State<PostPanel>
               final player = plPlayerController.videoPlayerController;
               if (player != null) {
                 final start = (item.segment.first * 1000).round();
-                Future<void> seekTo() => plPlayerController.seek(
+                Future<void> seekTo() => plPlayerController.seekTo(
                   Duration(milliseconds: (item.segment.second * 1000).round()),
                 );
                 if (start <= 0) {
                   seekTo();
                   if (!player.state.playing) {
-                    await player.play();
+                    await plPlayerController.play();
                   }
                   return;
                 }
                 final seek = max(0, start - 2000);
-                await plPlayerController.seek(Duration(milliseconds: seek));
+                await plPlayerController.seekTo(Duration(milliseconds: seek));
                 if (!player.state.playing) {
-                  await player.play();
+                  await plPlayerController.play();
                 }
                 if (start > seek) {
                   final posSub = player.stream.position.listen(

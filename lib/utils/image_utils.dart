@@ -129,7 +129,6 @@ abstract final class ImageUtils {
         await saveFileImg(
           filePath: videoPath,
           fileName: videoName,
-          type: FileType.video,
           needToast: true,
         );
       }
@@ -179,7 +178,8 @@ abstract final class ImageUtils {
         }
         await SaverGallery.saveFiles(saveList, skipIfExists: false);
       } else {
-        final dst = await FilePicker.getDirectoryPath();
+        final uri = await FilePicker.pickDirectory();
+        final dst = uri?.toFilePath();
         if (dst == null) {
           SmartDialog.showToast('取消保存');
           return false;
@@ -200,9 +200,9 @@ abstract final class ImageUtils {
     r'\.(jpg|jpeg|png|webp|gif|avif)$',
     caseSensitive: false,
   );
-  static String safeThumbnailUrl(String? src) {
+  static String safeThumbnailUrl(String? src, {int quality = 1}) {
     if (src != null && _suffixRegex.hasMatch(src)) {
-      return thumbnailUrl(src);
+      return thumbnailUrl(src, quality: quality);
     }
     return src.http2https;
   }
@@ -211,23 +211,25 @@ abstract final class ImageUtils {
     r'(@(\d+[a-z]_?)*)(\..*)?$',
     caseSensitive: false,
   );
-  static String thumbnailUrl(String? src, [int maxQuality = 1]) {
-    if (src != null && maxQuality != 100) {
-      maxQuality = math.max(maxQuality, GlobalData().imgQuality);
+  static String thumbnailUrl(String? src, {int quality = 1}) {
+    if (src == null) return '';
+
+    quality = math.max(quality, GlobalData().imgQuality);
+    if (quality != 100) {
       bool hasMatch = false;
       src = src.splitMapJoin(
         _thumbRegex,
         onMatch: (match) {
           hasMatch = true;
           String suffix = match.group(3) ?? '.webp';
-          return '${match.group(1)}_${maxQuality}q$suffix';
+          return '${match.group(1)}_${quality}q$suffix';
         },
         onNonMatch: (String str) {
           return str;
         },
       );
       if (!hasMatch) {
-        src += '@${maxQuality}q.webp';
+        src += '@${quality}q.webp';
       }
     }
     return src.http2https;
@@ -258,7 +260,6 @@ abstract final class ImageUtils {
     } else {
       SmartDialog.dismiss();
       final savePath = await FilePicker.saveFile(
-        type: FileType.image,
         fileName: fileName,
         bytes: Uint8List(0),
       );
@@ -276,7 +277,6 @@ abstract final class ImageUtils {
   static Future<void> saveFileImg({
     required String filePath,
     required String fileName,
-    FileType type = FileType.image,
     bool needToast = false,
   }) async {
     final file = File(filePath);
@@ -294,7 +294,6 @@ abstract final class ImageUtils {
       );
     } else {
       final savePath = await FilePicker.saveFile(
-        type: type,
         fileName: fileName,
         bytes: Uint8List(0),
       );

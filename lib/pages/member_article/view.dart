@@ -1,5 +1,6 @@
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models_new/space/space_article/item.dart';
 import 'package:PiliPlus/pages/member_article/controller.dart';
@@ -47,11 +48,8 @@ class _MemberArticleState extends State<MemberArticle>
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverPadding(
-            padding: EdgeInsets.only(
-              top: 7,
-              bottom: MediaQuery.viewPaddingOf(context).bottom + 100,
-            ),
+          ViewSliverSafeArea.bottom(
+            minTop: 7,
             sliver: Obx(() => _buildBody(_controller.loadingState.value)),
           ),
         ],
@@ -70,9 +68,7 @@ class _MemberArticleState extends State<MemberArticle>
                   if (index == response.length - 1) {
                     _controller.onLoadMore();
                   }
-                  return MemberArticleItem(
-                    item: response[index],
-                  );
+                  return MemberArticleItem(response[index]);
                 },
                 itemCount: response.length,
               )

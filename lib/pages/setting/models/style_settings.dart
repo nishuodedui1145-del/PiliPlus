@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:PiliPlus/common/widgets/color_palette.dart';
 import 'package:PiliPlus/common/widgets/custom_toast.dart';
 import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
-import 'package:PiliPlus/common/widgets/emote_tooltip.dart'
+import 'package:PiliPlus/common/widgets/emote_tooltip_builder.dart'
     show enableEmoteTooltip;
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/pendant_avatar.dart';
@@ -73,7 +73,7 @@ List<SettingsModel> get styleSettings => [
     subtitle: '启用横屏布局与逻辑，平板、折叠屏等可开启；建议全屏方向设为【不改变当前方向】',
     leading: const Icon(Icons.phonelink_outlined),
     setKey: SettingBoxKey.horizontalScreen,
-    defaultVal: Pref.horizontalScreen,
+    defaultVal: GlobalData().horizontalScreen,
     onChanged: _onHorizontalScreenChanged,
   ),
   const SwitchModel(
@@ -81,6 +81,14 @@ List<SettingsModel> get styleSettings => [
     subtitle: '开启后底栏与顶栏被替换，且相关设置失效',
     leading: Icon(Icons.chrome_reader_mode_outlined),
     setKey: SettingBoxKey.useSideBar,
+    defaultVal: false,
+    needReboot: true,
+  ),
+  const SwitchModel(
+    title: '隐藏侧边栏文字',
+    subtitle: '仅显示图标，减少侧边栏占用宽度',
+    leading: Icon(Icons.label_off_outlined),
+    setKey: SettingBoxKey.hideSideBarLabel,
     defaultVal: false,
     needReboot: true,
   ),
@@ -103,6 +111,14 @@ List<SettingsModel> get styleSettings => [
     defaultVal: false,
     needReboot: true,
   ),
+  if (PlatformUtils.isDesktop)
+    const SwitchModel(
+      title: '首页显示刷新按钮',
+      leading: Icon(Icons.refresh),
+      setKey: SettingBoxKey.showRefreshFAB,
+      defaultVal: true,
+      needReboot: true,
+    ),
   NormalModel(
     title: '页面过渡动画',
     leading: const Icon(Icons.animation),
@@ -176,7 +192,7 @@ List<SettingsModel> get styleSettings => [
     subtitle: '关闭会显示为单列',
     leading: const Icon(Icons.view_array_outlined),
     setKey: SettingBoxKey.dynamicsWaterfallFlow,
-    defaultVal: Pref.horizontalScreen,
+    defaultVal: GlobalData().horizontalScreen,
     needReboot: true,
   ),
   PopupModel(
@@ -303,6 +319,12 @@ List<SettingsModel> get styleSettings => [
       '${Pref.previewQ}%',
       style: theme.textTheme.titleSmall,
     ),
+  ),
+  const SwitchModel(
+    title: '查看大图时显示加载进度条',
+    leading: Icon(Icons.pending_outlined),
+    setKey: SettingBoxKey.showImageViewProgress,
+    defaultVal: true,
   ),
   NormalModel(
     onTap: _showReduceColorDialog,
@@ -731,7 +753,7 @@ void _setDynBadge(DynamicBadgeMode value, VoidCallback setState) {
       .whenComplete(setState);
 }
 
-Future<void> _setMsgBadge(DynamicBadgeMode value, VoidCallback setState) async {
+void _setMsgBadge(DynamicBadgeMode value, VoidCallback setState) {
   final mainController = Get.find<MainController>()..msgBadgeMode = value;
   if (value != DynamicBadgeMode.hidden) {
     mainController.queryUnreadMsg(true);
@@ -896,6 +918,7 @@ Widget _themeTrailing(ThemeData theme) {
 }
 
 void _onHorizontalScreenChanged(bool value) {
+  GlobalData().horizontalScreen = value;
   if (value) {
     fullMode();
   } else {

@@ -5,6 +5,7 @@ import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/models_new/history/list.dart';
 import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
+import 'package:PiliPlus/pages/article/view.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
@@ -59,35 +60,26 @@ class HistoryItem extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AspectRatio(
-                    aspectRatio: Style.aspectRatio,
-                    child: LayoutBuilder(
-                      builder: (context, boxConstraints) {
-                        double maxWidth = boxConstraints.maxWidth;
-                        double maxHeight = boxConstraints.maxHeight;
-                        return Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            NetworkImgLayer(
-                              src: item.cover?.isNotEmpty == true
-                                  ? item.cover
-                                  : item.covers?.firstOrNull ?? '',
-                              width: maxWidth,
-                              height: maxHeight,
-                            ),
-                            ?item.label,
-                            if (hasDuration)
-                              ...item.progressIndicator(theme.colorScheme),
-                            Positioned.fill(
-                              child: selectMask(
-                                theme.colorScheme,
-                                item.checked,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      NetworkImgLayer(
+                        width: 160,
+                        height: 100,
+                        src: item.cover?.isNotEmpty == true
+                            ? item.cover
+                            : item.covers?.firstOrNull ?? '',
+                      ),
+                      ?item.label,
+                      if (hasDuration)
+                        ...item.progressIndicator(theme.colorScheme),
+                      Positioned.fill(
+                        child: selectMask(
+                          theme.colorScheme,
+                          item.checked,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(width: 10),
                   content(theme),
@@ -219,14 +211,10 @@ class HistoryItem extends StatelessWidget {
 Future<void> onPushHistory(HistoryItemModel item) async {
   final business = item.history.business;
   if (business?.contains('article') == true) {
-    PageUtils.toDupNamed(
-      '/articlePage',
-      parameters: {
-        'id': business == 'article-list'
-            ? '${item.history.cid}'
-            : '${item.history.oid}',
-        'type': 'read',
-      },
+    ArticlePage.toArticlePage(
+      id: (business == 'article-list' ? item.history.cid : item.history.oid)
+          .toString(),
+      type: .read,
     );
   } else if (business == 'live') {
     if (item.liveStatus == 1) {

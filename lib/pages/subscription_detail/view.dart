@@ -1,11 +1,16 @@
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models_new/sub/sub/list.dart';
+import 'package:PiliPlus/models_new/sub/sub_detail/data.dart';
 import 'package:PiliPlus/models_new/sub/sub_detail/media.dart';
+import 'package:PiliPlus/pages/common/page_order/page_order_btn_mixin.dart';
 import 'package:PiliPlus/pages/subscription_detail/controller.dart';
 import 'package:PiliPlus/pages/subscription_detail/widget/sub_video_card.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
@@ -34,40 +39,45 @@ class SubDetailPage extends StatefulWidget {
   }
 }
 
-class _SubDetailPageState extends State<SubDetailPage> with GridMixin {
-  late final SubDetailController _subDetailController;
+class _SubDetailPageState extends State<SubDetailPage>
+    with
+        GridMixin,
+        PageOrderBtnMixin<SubDetailPage, SubDetailData, SubDetailItemModel> {
+  @override
+  late final SubDetailController controller;
+  late ThemeData theme;
 
   @override
   void initState() {
     super.initState();
-    _subDetailController = Get.put(
+    controller = Get.put(
       SubDetailController(),
       tag: Utils.makeHeroTag(Get.parameters['id']),
     );
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    theme = Theme.of(context);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final padding = MediaQuery.viewPaddingOf(context);
     return Material(
       color: theme.colorScheme.surface,
       child: refreshIndicator(
-        onRefresh: _subDetailController.onRefresh,
+        onRefresh: controller.onRefresh,
         child: CustomScrollView(
-          controller: _subDetailController.scrollController,
+          controller: controller.scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            _appBar(theme, padding),
-            SliverPadding(
-              padding: EdgeInsets.only(
-                top: 7,
-                left: padding.left,
-                right: padding.right,
-                bottom: padding.bottom + 100,
-              ),
+            _appBar(),
+            ViewSliverSafeArea.all(
+              minTop: 7,
               sliver: Obx(
-                () => _buildBody(_subDetailController.loadingState.value),
+                () => _buildBody(controller.loadingState.value),
               ),
             ),
           ],
@@ -85,7 +95,7 @@ class _SubDetailPageState extends State<SubDetailPage> with GridMixin {
                 gridDelegate: gridDelegate,
                 itemBuilder: (context, index) {
                   if (index == response.length - 1) {
-                    _subDetailController.onLoadMore();
+                    controller.onLoadMore();
                   }
                   return SubVideoCardH(
                     videoItem: response[index],
@@ -93,30 +103,26 @@ class _SubDetailPageState extends State<SubDetailPage> with GridMixin {
                 },
                 itemCount: response.length,
               )
-            : HttpError(onReload: _subDetailController.onReload),
+            : HttpError(onReload: controller.onReload),
       Error(:final errMsg) => HttpError(
         errMsg: errMsg,
-        onReload: _subDetailController.onReload,
+        onReload: controller.onReload,
       ),
     };
   }
 
-  Widget _appBar(ThemeData theme, EdgeInsets padding) {
-    final info = _subDetailController.subInfo;
-    if (info != null) return _buildAppBar(theme, padding, info);
+  Widget _appBar() {
+    final info = controller.subInfo;
+    if (info != null) return _buildAppBar(info);
     return Obx(() {
-      return switch (_subDetailController.loadingState.value) {
+      return switch (controller.loadingState.value) {
         Loading() || Error() => const SliverAppBar(),
-        Success() => _buildAppBar(
-          theme,
-          padding,
-          _subDetailController.subInfo!,
-        ),
+        Success() => _buildAppBar(controller.subInfo!),
       };
     });
   }
 
-  Widget _buildAppBar(ThemeData theme, EdgeInsets padding, SubItemModel info) {
+  Widget _buildAppBar(SubItemModel info) {
     final style = TextStyle(
       height: 1,
       fontSize: 12.5,
@@ -127,9 +133,9 @@ class _SubDetailPageState extends State<SubDetailPage> with GridMixin {
       height: 110,
       src: info.cover,
     );
-    if (_subDetailController.heroTag != null) {
+    if (controller.heroTag != null) {
       cover = Hero(
-        tag: _subDetailController.heroTag!,
+        tag: controller.heroTag!,
         child: cover,
       );
     }
@@ -152,7 +158,7 @@ class _SubDetailPageState extends State<SubDetailPage> with GridMixin {
         ],
       ),
       flexibleSpace: FlexibleSpaceBar(
-        background: Container(
+        background: DecoratedBox(
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
@@ -160,54 +166,57 @@ class _SubDetailPageState extends State<SubDetailPage> with GridMixin {
               ),
             ),
           ),
-          padding: EdgeInsets.only(
-            top: kToolbarHeight + padding.top + 10,
-            left: 12 + padding.left,
-            right: 12,
-            bottom: 12,
-          ),
-          child: Row(
-            spacing: 12,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              cover,
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        info.title!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
+          child: ViewSafeArea.only(
+            top: true,
+            left: true,
+            minLeft: 12,
+            minTop: kToolbarHeight + 10,
+            minRight: 12,
+            minBottom: 12,
+            child: Row(
+              spacing: 12,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                cover,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          info.title!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: theme.bold,
+                          ),
                         ),
                       ),
-                    ),
-                    GestureDetector(
-                      onTap: () =>
-                          Get.toNamed('/member?mid=${info.upper!.mid}'),
-                      child: Text(
-                        info.upper!.name!,
-                        style: TextStyle(color: theme.colorScheme.primary),
+                      GestureDetector(
+                        onTap: () =>
+                            Get.toNamed('/member?mid=${info.upper!.mid}'),
+                        child: Text(
+                          info.upper!.name!,
+                          style: TextStyle(color: theme.colorScheme.primary),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text('共${info.mediaCount}条视频', style: style),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${NumUtils.numFormat(info.viewCount ?? info.cntInfo?.play)}次播放',
-                      style: style,
-                    ),
-                  ],
+                      const SizedBox(height: 4),
+                      Text('共${info.mediaCount}条视频', style: style),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${NumUtils.numFormat(info.viewCount ?? info.cntInfo?.play)}次播放',
+                        style: style,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
+      actions: [pageOrderBtn, const SizedBox(width: 10)],
     );
   }
 }

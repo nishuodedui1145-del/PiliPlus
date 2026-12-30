@@ -10,6 +10,7 @@ import 'package:PiliPlus/common/widgets/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart'
     show platformAlwaysClampingPhysics;
 import 'package:PiliPlus/common/widgets/sliver/sliver_pinned_header.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/image_preview_type.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
@@ -25,6 +26,7 @@ import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/member/controller.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
+import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -42,7 +44,7 @@ class HorizontalMemberPage extends StatefulWidget {
     required this.ugcIntroController,
   });
 
-  final dynamic mid;
+  final int mid;
   final VideoDetailController videoDetailController;
   final UgcIntroController ugcIntroController;
 
@@ -54,27 +56,35 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
   late final HorizontalMemberPageController _controller;
   late final account = Accounts.main;
   late final String _bvid;
-  late ColorScheme colorScheme;
+  late ThemeData theme;
+  ColorScheme get colorScheme => theme.colorScheme;
   late final _isRefreshing = RxBool(false);
 
   @override
   void initState() {
     super.initState();
-    _controller = Get.put(
-      HorizontalMemberPageController(
+    _controller = Get.putOrFind(
+      () => HorizontalMemberPageController(
         mid: widget.mid,
         currAid: widget.videoDetailController.aid.toString(),
       ),
       tag: widget.videoDetailController.heroTag,
     );
     _bvid = widget.videoDetailController.bvid;
-    if (_controller.loadingState.value
-        case Success<List<SpaceArchiveItem>?> res) {
-      final index = res.response?.indexWhere((e) => e.bvid == _bvid) ?? -1;
-      if (index != -1) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _controller.scrollController.jumpTo(112.0 * index);
-        });
+    if (_controller.mid != widget.mid) {
+      _controller
+        ..mid = widget.mid
+        ..currAid = widget.videoDetailController.aid.toString()
+        ..getUserInfo()
+        ..onReload();
+    } else {
+      if (_controller.loadingState.value case Success(:final response?)) {
+        final index = response.indexWhere((e) => e.bvid == _bvid);
+        if (index > 0) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _controller.scrollController.jumpTo(112.0 * index),
+          );
+        }
       }
     }
   }
@@ -82,7 +92,7 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    colorScheme = ColorScheme.of(context);
+    theme = Theme.of(context);
   }
 
   @override
@@ -133,11 +143,7 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
                     physics: platformAlwaysClampingPhysics,
                     controller: _controller.scrollController,
                     slivers: [
-                      SliverPadding(
-                        padding: EdgeInsets.only(
-                          bottom:
-                              MediaQuery.viewPaddingOf(context).bottom + 100,
-                        ),
+                      ViewSliverSafeArea.bottom(
                         sliver: Obx(
                           () => _buildVideoList(_controller.loadingState.value),
                         ),
@@ -149,9 +155,7 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
                   left: 0,
                   right: 0,
                   top: displacement + 35,
-                  child: Obx(
-                    () => RefreshIndicator_(isRefreshing: _isRefreshing.value),
-                  ),
+                  child: RefreshIndicator_(isRefreshing: _isRefreshing),
                 ),
               ],
             ),
@@ -295,7 +299,7 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
               memberInfoModel.name ?? '',
               style: TextStyle(
                 fontSize: 16,
-                fontWeight: FontWeight.bold,
+                fontWeight: theme.bold,
                 color:
                     (memberInfoModel.vip?.status ?? -1) > 0 &&
                         memberInfoModel.vip?.type == 2

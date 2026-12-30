@@ -11,14 +11,12 @@ import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart';
 import 'package:PiliPlus/pages/common/multi_select/multi_select_controller.dart';
-import 'package:PiliPlus/pages/common/page_order_mixin.dart';
+import 'package:PiliPlus/pages/common/page_order/page_order_mixin.dart';
+import 'package:PiliPlus/pages/common/play_all_btn_mixin.dart';
 import 'package:PiliPlus/pages/fav_sort/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
-import 'package:PiliPlus/utils/storage.dart';
-import 'package:PiliPlus/utils/storage_key.dart';
-import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/widgets.dart' show Text, ValueChanged;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -78,7 +76,7 @@ mixin BaseFavController
 
 class FavDetailController
     extends MultiSelectController<FavDetailData, FavDetailItemModel>
-    with BaseFavController, PageOrderMixin {
+    with BaseFavController, PlayAllBtnMixin, PageOrderMixin {
   @override
   late int mediaId;
   late String heroTag;
@@ -90,15 +88,6 @@ class FavDetailController
   bool get isOwner => _isOwner.value;
 
   late final account = Accounts.main;
-
-  late double dx = 0;
-  late final RxBool isPlayAll = Pref.enablePlayAll.obs;
-
-  void setIsPlayAll(bool isPlayAll) {
-    if (this.isPlayAll.value == isPlayAll) return;
-    this.isPlayAll.value = isPlayAll;
-    GStorage.setting.put(SettingBoxKey.enablePlayAll, isPlayAll);
-  }
 
   @override
   int get count => folderInfo.value.mediaCount;
@@ -119,7 +108,7 @@ class FavDetailController
   }
 
   @override
-  bool? get hasFooter => true;
+  bool get hasFooter => true;
 
   @override
   List<FavDetailItemModel>? getDataList(FavDetailData response) {
@@ -129,9 +118,6 @@ class FavDetailController
       }
     } else if (response.hasMore == false) {
       isEnd = true;
-    }
-    if (pageDesc) {
-      return response.medias?.reversed.toList();
     }
     return response.medias;
   }
@@ -166,6 +152,7 @@ class FavDetailController
         ps: _ps,
         mediaId: mediaId,
         order: order.value,
+        pageDesc: pageDesc,
       );
 
   void toViewPlayAll() {
@@ -239,6 +226,7 @@ class FavDetailController
       cid: item.ugc!.firstCid!,
       cover: item.cover,
       title: item.title,
+      dimension: null,
       extraArguments: isPlayAll.value
           ? {
               'sourceType': SourceType.fav,

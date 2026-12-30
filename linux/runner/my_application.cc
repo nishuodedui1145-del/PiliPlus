@@ -1,12 +1,16 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
-#include "plugins/linux_webview_plugin.h"
+
+void RegisterLinuxContextMenu(FlView* view);
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -19,6 +23,31 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 static void first_frame_cb(MyApplication *self, FlView *view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
+
+#ifdef GDK_WINDOWING_WAYLAND
+// Workaround for flutter/flutter#197519 (fixed on Flutter master in #197829,
+// not yet in Flutter 3.50.x): on Wayland, hiding a GtkWindow destroys its
+// toplevel wl_surface and GTK maps children before creating the new toplevel
+// wl_surface on show, leaving FlViewRendererSubsurface without a parent
+// surface when reopened at the same size (e.g. restoring from system tray).
+// Queueing a resize on the view's leaf widgets once the toplevel is mapped
+// triggers size_allocate and reattaches the subsurface.
+static void queue_resize_leaves(GtkWidget *widget, gpointer) {
+  if (GTK_IS_CONTAINER(widget)) {
+    gtk_container_forall(GTK_CONTAINER(widget), queue_resize_leaves, nullptr);
+  } else {
+    gtk_widget_queue_resize(widget);
+  }
+}
+
+static gboolean window_map_cb(GtkWidget *window, GdkEvent *event,
+                              FlView *view) {
+  if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(window))) {
+    queue_resize_leaves(GTK_WIDGET(view), nullptr);
+  }
+  return FALSE;
+}
+#endif
 
 // Implements GApplication::activate.
 static void my_application_activate(GApplication *application) {
@@ -88,10 +117,12 @@ static void my_application_activate(GApplication *application) {
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
 
-  GtkWidget* overlay = gtk_overlay_new();
-  gtk_widget_show(overlay);
-  gtk_container_add(GTK_CONTAINER(window), overlay);
-  gtk_container_add(GTK_CONTAINER(overlay), GTK_WIDGET(view));
+  gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+
+#ifdef GDK_WINDOWING_WAYLAND
+  g_signal_connect_object(window, "map-event", G_CALLBACK(window_map_cb), view,
+                          static_cast<GConnectFlags>(0));
+#endif
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.
@@ -100,7 +131,7 @@ static void my_application_activate(GApplication *application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-  LinuxWebviewPluginRegister(view, GTK_OVERLAY(overlay));
+  RegisterLinuxContextMenu(view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

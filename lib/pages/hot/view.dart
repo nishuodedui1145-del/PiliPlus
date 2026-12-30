@@ -60,6 +60,7 @@ class _HotPageState extends State<HotPage>
   Widget build(BuildContext context) {
     super.build(context);
     return refreshIndicator(
+      key: controller.refreshKey,
       onRefresh: controller.onRefresh,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -87,7 +88,9 @@ class _HotPageState extends State<HotPage>
                             Get.to(
                               SimpleScaffold(
                                 appBar: AppBar(title: const Text('排行榜')),
-                                body: const ViewSafeArea(child: RankPage()),
+                                body: const ViewSafeArea.horizontal(
+                                  child: RankPage(),
+                                ),
                               ),
                             );
                           }

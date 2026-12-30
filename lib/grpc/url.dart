@@ -22,6 +22,7 @@ abstract final class GrpcUrl {
   static const reply = '/bilibili.main.community.reply.v1.Reply';
   static const mainList = '$reply/MainList';
   static const detailList = '$reply/DetailList';
+  static const foldList = '$reply/FoldList';
   static const dialogList = '$reply/DialogList';
   // static const replyInfo = '$reply/ReplyInfo';
   static const searchItem = '$reply/SearchItem';
@@ -47,6 +48,7 @@ abstract final class GrpcUrl {
   static const syncFetchSessionMsgs = '$im/SyncFetchSessionMsgs';
   static const getTotalUnread = '$im/GetTotalUnread';
   static const sessionDetail = '$im/SessionDetail';
+  static const updateAck = '$im/UpdateAck';
 
   // view
   static const viewunite = '/bilibili.app.viewunite.v1.View';

@@ -44,7 +44,7 @@
 - **新增** 播放页「更多」里的 **BTR 快设面板**（`lib/pages/setting/widgets/btr_quick_setting.dart`）。
 - **修改** 音视频设置新增 4 项：**BTR 多线程加速 / 并发上限 / 节点分组 / CDN 自动竞速**，以及少量接线
   （`controller.dart`、`header_control.dart`、`video_settings.dart`、`storage_key.dart`、`storage_pref.dart`）。
-- 除以上内容外，**其余功能与官方版完全一致**（本 fork 基于官方 2.1.4）。
+- 除以上内容外，**其余功能与官方版完全一致**（本 fork 基于官方 2.2.2+1）。
 
 **播放器零改动**：所有逻辑都在本地代理里，mpv 照常播放；关掉开关即回到原生行为。
 

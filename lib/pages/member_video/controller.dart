@@ -1,6 +1,5 @@
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart'
     show RefreshIndicatorState;
-import 'package:PiliPlus/common/widgets/scroll_physics.dart' show ReloadMixin;
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/member.dart';
 import 'package:PiliPlus/http/search.dart';
@@ -11,6 +10,7 @@ import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models_new/space/space_archive/data.dart';
 import 'package:PiliPlus/models_new/space/space_archive/episodic_button.dart';
 import 'package:PiliPlus/models_new/space/space_archive/item.dart';
+import 'package:PiliPlus/pages/common/common_controller.dart';
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/pages/member/controller.dart';
 import 'package:PiliPlus/utils/extension/dimension_ext.dart';
@@ -22,7 +22,7 @@ import 'package:get/get.dart';
 
 class MemberVideoCtr
     extends CommonListController<SpaceArchiveData, SpaceArchiveItem>
-    with ReloadMixin {
+    with CommonReloadMixin {
   MemberVideoCtr({
     required this.heroTag,
     required this.type,
@@ -61,7 +61,7 @@ class MemberVideoCtr
 
   set onlyInnerScroll(bool value) {
     final state = Get.find<MemberController>(tag: heroTag)
-        .scrollKey
+        .nestedKey
         .currentState;
     if (state != null && state.mounted) {
       state.onlyInnerScroll = value;
@@ -71,6 +71,7 @@ class MemberVideoCtr
   bool isLoadPrevious = false;
   bool? hasPrev;
 
+  @override
   GlobalKey<RefreshIndicatorState>? refreshKey;
 
   @override
@@ -218,16 +219,13 @@ class MemberVideoCtr
                   (isVideo ? order == .click : sort == .asc)
               ? !desc
               : desc;
-          bool isVertical = false;
-          if (element.uri case final uri?) {
-            isVertical = uri.isVerticalFromUri;
-          }
+          final dimension = element.uri?.dimension;
           PageUtils.toVideoPage(
             bvid: element.bvid,
             cid: element.cid!,
             cover: element.cover,
             title: element.title,
-            isVertical: isVertical,
+            dimension: dimension,
             extraArguments: {
               'sourceType': SourceType.archive,
               'mediaId': seasonId ?? seriesId ?? mid,
@@ -251,7 +249,6 @@ class MemberVideoCtr
 
   @override
   Future<void> onReload() {
-    reload = true;
     setIsLocating(false);
     return super.onReload();
   }

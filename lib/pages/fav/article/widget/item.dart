@@ -4,7 +4,7 @@ import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/stat/stat.dart';
 import 'package:PiliPlus/models/common/stat_type.dart';
 import 'package:PiliPlus/models_new/fav/fav_article/item.dart';
-import 'package:get/get.dart';
+import 'package:PiliPlus/pages/article/view.dart';
 import 'package:material_ui/material_ui.dart';
 
 class FavArticleItem extends StatelessWidget {
@@ -26,12 +26,9 @@ class FavArticleItem extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           InkWell(
-            onTap: () => Get.toNamed(
-              '/articlePage',
-              parameters: {
-                'id': item.opusId!.toString(),
-                'type': 'opus',
-              },
+            onTap: () => ArticlePage.toArticlePage(
+              id: item.opusId!.toString(),
+              type: .opus,
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(
@@ -39,23 +36,16 @@ class FavArticleItem extends StatelessWidget {
                 vertical: 5,
               ),
               child: Row(
+                spacing: 10,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (item.cover != null) ...[
-                    AspectRatio(
-                      aspectRatio: Style.aspectRatio,
-                      child: LayoutBuilder(
-                        builder: (context, boxConstraints) {
-                          return NetworkImgLayer(
-                            src: item.cover!.url,
-                            width: boxConstraints.maxWidth,
-                            height: boxConstraints.maxHeight,
-                          );
-                        },
-                      ),
+                  if (item.cover case final cover?)
+                    NetworkImgLayer(
+                      width: 160,
+                      height: 100,
+                      src: cover.url,
+                      isCacheWidth: cover.isCacheWidth,
                     ),
-                    const SizedBox(width: 10),
-                  ],
                   Expanded(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,

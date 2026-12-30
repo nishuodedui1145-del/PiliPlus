@@ -1,8 +1,10 @@
 import 'package:PiliPlus/common/widgets/gesture/tap_gesture_recognizer.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/models_new/video/video_ai_conclusion/model_result.dart';
 import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -52,14 +54,11 @@ class AiConclusionPanel extends CommonSlidePage {
               ),
           ],
           if (hasOutline)
-            SliverPadding(
-              padding: EdgeInsets.only(
-                left: 14,
-                right: 14,
-                bottom: !tap
-                    ? 0
-                    : MediaQuery.viewPaddingOf(context).bottom + 100,
-              ),
+            ViewSliverSafeArea.only(
+              minLeft: 14,
+              minRight: 14,
+              bottom: tap,
+              minBottom: tap ? 100 : 0,
               sliver: SliverList.builder(
                 itemCount: outline.length,
                 itemBuilder: (context, index) {
@@ -70,9 +69,9 @@ class AiConclusionPanel extends CommonSlidePage {
                       if (index != 0) const SizedBox(height: 10),
                       Text(
                         item.title!,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
-                          fontWeight: FontWeight.bold,
+                          fontWeight: theme.bold,
                           height: 1.5,
                         ),
                       ),
@@ -107,7 +106,6 @@ class AiConclusionPanel extends CommonSlidePage {
                                                   Duration(
                                                     seconds: item.timestamp!,
                                                   ),
-                                                  isSeek: false,
                                                 );
                                               } catch (_) {}
                                             })
@@ -135,7 +133,7 @@ class AiConclusionPanel extends CommonSlidePage {
 class _AiDetailState extends State<AiConclusionPanel>
     with SingleTickerProviderStateMixin, CommonSlideMixin {
   @override
-  Widget buildPage(ThemeData theme) {
+  Widget buildPage() {
     return Material(
       color: theme.colorScheme.surface,
       child: Column(
@@ -157,7 +155,7 @@ class _AiDetailState extends State<AiConclusionPanel>
             ),
           ),
           Expanded(
-            child: enableSlide ? slideList(theme) : buildList(theme),
+            child: enableSlide ? slideList() : buildList(),
           ),
         ],
       ),
@@ -174,7 +172,7 @@ class _AiDetailState extends State<AiConclusionPanel>
   }
 
   @override
-  Widget buildList(ThemeData theme) {
+  Widget buildList() {
     return AiConclusionPanel.buildContent(
       context,
       theme,

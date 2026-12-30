@@ -10,6 +10,7 @@ import 'package:PiliPlus/common/widgets/loading_widget/loading_widget.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart'
     show platformAlwaysClampingPhysics;
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/grpc/bilibili/im/type.pb.dart' show Msg;
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/msg.dart';
@@ -53,7 +54,6 @@ class _WhisperDetailPageState
 
   @override
   Widget build(BuildContext context) {
-    final padding = MediaQuery.viewPaddingOf(context);
     late final containerColor = ElevationOverlay.colorWithOverlay(
       theme.colorScheme.surface,
       theme.hoverColor,
@@ -109,7 +109,7 @@ class _WhisperDetailPageState
             tooltip: '设置',
             onPressed: () => Get.to(
               WhisperLinkSettingPage(
-                talkerUid: _whisperDetailController.talkerId,
+                talkerUid: _whisperDetailController.talkerId.toInt(),
               ),
             ),
             icon: Icon(
@@ -121,8 +121,7 @@ class _WhisperDetailPageState
           const SizedBox(width: 5),
         ],
       ),
-      body: Padding(
-        padding: EdgeInsets.only(left: padding.left, right: padding.right),
+      body: ViewSafeArea.horizontal(
         child: Column(
           children: [
             Expanded(
@@ -144,7 +143,7 @@ class _WhisperDetailPageState
                 child: buildPanelContainer(containerColor),
               ),
             ] else
-              SizedBox(height: padding.bottom),
+              const ViewSafeArea.bottom(),
           ],
         ),
       ),
@@ -280,30 +279,27 @@ class _WhisperDetailPageState
             tooltip: '表情',
           ),
           Expanded(
-            child: Obx(
-              () => RichTextField(
-                key: key,
-                readOnly: readOnly.value,
-                focusNode: focusNode,
-                controller: editController,
-                minLines: 1,
-                maxLines: 4,
-                onChanged: onChanged,
-                onSubmitted: onSubmitted,
-                textInputAction: TextInputAction.newline,
-                decoration: InputDecoration(
-                  filled: true,
-                  hintText: '发个消息聊聊呗~',
-                  fillColor: theme.colorScheme.surface,
-                  border: const OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    borderRadius: BorderRadius.all(Radius.circular(6)),
-                    gapPadding: 0,
-                  ),
-                  contentPadding: const EdgeInsets.all(10),
+            child: RichTextField(
+              key: key,
+              focusNode: focusNode,
+              controller: editController,
+              minLines: 1,
+              maxLines: 4,
+              onChanged: onChanged,
+              onSubmitted: onSubmitted,
+              textInputAction: TextInputAction.newline,
+              decoration: InputDecoration(
+                filled: true,
+                hintText: '发个消息聊聊呗~',
+                fillColor: theme.colorScheme.surface,
+                border: const OutlineInputBorder(
+                  borderSide: BorderSide.none,
+                  borderRadius: BorderRadius.all(Radius.circular(6)),
+                  gapPadding: 0,
                 ),
-                // inputFormatters: [LengthLimitingTextInputFormatter(500)],
+                contentPadding: const EdgeInsets.all(10),
               ),
+              // inputFormatters: [LengthLimitingTextInputFormatter(500)],
             ),
           ),
           Obx(

@@ -13,6 +13,18 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vector_math/vector_math_64.dart' show Quad, Vector3;
 
+class _PlayerGestureSettings extends DeviceGestureSettings {
+  const _PlayerGestureSettings();
+
+  static final double _kTouchSlop = Platform.isIOS ? 9 : 4;
+
+  @override
+  double get touchSlop => _kTouchSlop;
+
+  @override
+  double get panSlop => _kTouchSlop;
+}
+
 class MouseInteractiveViewer extends StatefulWidget {
   const MouseInteractiveViewer({
     super.key,
@@ -23,7 +35,7 @@ class MouseInteractiveViewer extends StatefulWidget {
     this.maxScale = 2.5,
     this.minScale = 0.8,
     this.interactionEndFrictionCoefficient = _kDrag,
-    required this.pointerSignalFallback,
+    this.pointerSignalFallback,
     this.onPointerPanZoomUpdate,
     this.onPointerPanZoomEnd,
     this.onPointerUp,
@@ -60,7 +72,7 @@ class MouseInteractiveViewer extends StatefulWidget {
   final double maxScale;
   final double minScale;
   final double interactionEndFrictionCoefficient;
-  final PointerSignalEventListener pointerSignalFallback;
+  final PointerSignalEventListener? pointerSignalFallback;
   final PointerPanZoomUpdateEventListener? onPointerPanZoomUpdate;
   final PointerPanZoomEndEventListener? onPointerPanZoomEnd;
   final PointerUpEventListener? onPointerUp;
@@ -96,10 +108,6 @@ class _MouseInteractiveViewerState extends State<MouseInteractiveViewer>
   double? _rotationStart = 0.0;
   double _currentRotation = 0.0;
   _GestureType? _gestureType;
-
-  static final gestureSettings = DeviceGestureSettings(
-    touchSlop: Platform.isIOS ? 9 : 4,
-  );
 
   late final ScaleGestureRecognizer _scaleGestureRecognizer;
 
@@ -561,7 +569,7 @@ class _MouseInteractiveViewerState extends State<MouseInteractiveViewer>
         _handleMouseWheelPanAsScale(event, local, global, shift);
         return;
       }
-      widget.pointerSignalFallback(event);
+      widget.pointerSignalFallback?.call(event);
     }
   }
 
@@ -653,7 +661,7 @@ class _MouseInteractiveViewerState extends State<MouseInteractiveViewer>
   void initState() {
     super.initState();
     _scaleGestureRecognizer = widget.scaleGestureRecognizer
-      ..gestureSettings = gestureSettings
+      ..gestureSettings = const _PlayerGestureSettings()
       ..onStart = _onScaleStart
       ..onUpdate = _onScaleUpdate
       ..onEnd = _onScaleEnd;

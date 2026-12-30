@@ -2,8 +2,10 @@ param(
     [string]$platform = ""
 )
 
-git config --global user.name "ci"
-git config --global user.email "example@example.com"
+$env:GIT_AUTHOR_NAME = "ci"
+$env:GIT_AUTHOR_EMAIL = "example@example.com"
+$env:GIT_COMMITTER_NAME = "ci"
+$env:GIT_COMMITTER_EMAIL = "example@example.com"
 
 # TODO: remove
 # https://github.com/flutter/flutter/issues/182281
@@ -84,7 +86,13 @@ $TextPainterPatch = "lib/scripts/text_painter.patch"
 
 $SliverPatch = "lib/scripts/sliver.patch"
 
-$RefreshIndicatorPatch = "lib/scripts/refresh_indicator.patch"
+$MediaQueryPatch = "lib/scripts/media_query.patch"
+
+$HeroPatch = "lib/scripts/hero.patch"
+
+$SliverListPatch = "lib/scripts/sliver_list.patch"
+
+$SliverPersistentHeaderPatch = "lib/scripts/sliver_persistent_header.patch"
 
 # TODO: remove
 # https://github.com/flutter/flutter/issues/124078
@@ -128,8 +136,8 @@ $patches = @($ModalBarrierPatch, $TextSelectionPatch, $MouseCursorPatch,
             $SelectableRegionPatch, $EditableTextPatch, $TextFieldPatch,
             $ScrollPositionPatch, $ScrollablePatch, $ScrollableGesturePatch,
             $DraggableScrollableSheetPatch, $ScaffoldPatch, $TextPatch,
-            $TextPainterPatch, $SliverPatch, $RefreshIndicatorPatch,
-            $DoubleTapGesturePatch)
+            $TextPainterPatch, $SliverPatch,$DoubleTapGesturePatch,
+            $MediaQueryPatch, $HeroPatch, $SliverListPatch, $SliverPersistentHeaderPatch)
 
 switch ($platform.ToLower()) {
     "android" {
@@ -205,13 +213,17 @@ $TextFieldPatchMaterial = "lib/scripts/material/text_field.patch"
 
 $ScaffoldPatchMaterial = "lib/scripts/material/scaffold.patch"
 
-$RefreshIndicatorPatchMaterial = "lib/scripts/material/refresh_indicator.patch"
-
 $TabsPatchMaterial = "lib/scripts/material/tabs.patch"
 
+$HeroControllerPatchMaterial = "lib/scripts/material/hero_controller.patch"
+
+$AppBarPatchMaterial = "lib/scripts/material/app_bar.patch"
+
+$FlexibleSpaceBarPatchMaterial = "lib/scripts/material/flexible_space_bar.patch"
+
 $patches_material = @($ModalBarrierPatchMaterial, $NavigationDrawerPatchMaterial, $PopupMenuPatchMaterial,
-                    $FABPatchMaterial, $TextFieldPatchMaterial, $ScaffoldPatchMaterial, $RefreshIndicatorPatchMaterial,
-                    $TabsPatchMaterial)
+                    $FABPatchMaterial, $TextFieldPatchMaterial, $ScaffoldPatchMaterial, $TabsPatchMaterial,
+                    $HeroControllerPatchMaterial, $AppBarPatchMaterial, $FlexibleSpaceBarPatchMaterial)
 
 $PubCacheDir = "~/.pub-cache"
 
@@ -239,6 +251,14 @@ try {
 
     if ($MaterialUiDir) {
         Remove-Item -Path $MaterialUiDir.FullName -Recurse -Force
+    }
+
+    $CupertinoUiDir = Get-ChildItem "$PubCacheDir/hosted/pub.dev" -Directory |
+        Where-Object { $_.Name -like "cupertino_ui-*" } |
+        Select-Object -Last 1
+
+    if ($CupertinoUiDir) {
+        Remove-Item -Path $CupertinoUiDir.FullName -Recurse -Force
     }
 } catch {
 }
@@ -273,7 +293,9 @@ foreach ($patch in $patches_material) {
 
 $BottomSheetIOSFlutterPatchCupertino = "lib/scripts/cupertino/bottom_sheet_ios_flutter.patch"
 
-$patches_cupertino = @()
+$NavBarPatchCupertino = "lib/scripts/cupertino/nav_bar.patch"
+
+$patches_cupertino = @($NavBarPatchCupertino)
 
 switch ($platform.ToLower()) {
     "android" {

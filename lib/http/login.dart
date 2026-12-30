@@ -4,6 +4,7 @@ import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/models/login/captcha_config.dart';
 import 'package:PiliPlus/models_new/login_devices/data.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
@@ -16,9 +17,9 @@ import 'package:encrypt/encrypt.dart';
 
 abstract final class LoginHttp {
   static final String deviceId = LoginUtils.genDeviceId();
-  static String get buvid => LoginUtils.buvid;
+  static String get _buvid => AnonymousAccount().buvid;
   static final Map<String, String> headers = {
-    'buvid': buvid,
+    'buvid': _buvid,
     'env': 'prod',
     'app-key': 'android_hd',
     'user-agent': Constants.userAgent,
@@ -99,11 +100,15 @@ abstract final class LoginHttp {
     String? geeSeccode,
     String? geeValidate,
     String? recaptchaToken,
+    String? lotNumber,
+    String? captchaOutput,
+    String? passToken,
+    String? genTime,
   }) async {
     int timestamp = DateTime.now().millisecondsSinceEpoch;
     final data = {
       'build': '2001100',
-      'buvid': buvid,
+      'buvid': _buvid,
       'c_locale': 'zh_CN',
       'channel': 'master',
       'cid': cid,
@@ -112,10 +117,14 @@ abstract final class LoginHttp {
       'gee_challenge': ?geeChallenge,
       'gee_seccode': ?geeSeccode,
       'gee_validate': ?geeValidate,
-      'local_id': buvid,
+      'lot_number': ?lotNumber,
+      'captcha_output': ?captchaOutput,
+      'pass_token': ?passToken,
+      'gen_time': ?genTime,
+      'local_id': _buvid,
       // https://chinggg.github.io/post/appre/
       'login_session_id': md5
-          .convert(ascii.encode(buvid + timestamp.toString()))
+          .convert(ascii.encode(_buvid + timestamp.toString()))
           .toString(),
       'mobi_app': 'android_hd',
       'platform': 'android',
@@ -197,6 +206,10 @@ abstract final class LoginHttp {
     String? geeSeccode,
     String? geeValidate,
     String? recaptchaToken,
+    String? lotNumber,
+    String? captchaOutput,
+    String? passToken,
+    String? genTime,
   }) async {
     dynamic publicKey = RSAKeyParser().parse(key);
     String passwordEncrypted = Encrypter(
@@ -206,7 +219,7 @@ abstract final class LoginHttp {
     Map<String, String> data = {
       'bili_local_id': deviceId,
       'build': '2001100',
-      'buvid': buvid,
+      'buvid': _buvid,
       'c_locale': 'zh_CN',
       'channel': 'master',
       'device': 'phone',
@@ -225,7 +238,11 @@ abstract final class LoginHttp {
       'gee_challenge': ?geeChallenge,
       'gee_seccode': ?geeSeccode,
       'gee_validate': ?geeValidate,
-      'local_id': buvid, //LoginUtils.generateBuvid(),
+      'lot_number': ?lotNumber,
+      'captcha_output': ?captchaOutput,
+      'pass_token': ?passToken,
+      'gen_time': ?genTime,
+      'local_id': _buvid, //LoginUtils.generateBuvid(),
       'mobi_app': 'android_hd',
       'password': passwordEncrypted,
       'permission': 'ALL',
@@ -274,7 +291,7 @@ abstract final class LoginHttp {
     Map<String, Object> data = {
       'bili_local_id': deviceId,
       'build': '2001100',
-      'buvid': buvid,
+      'buvid': _buvid,
       'c_locale': 'zh_CN',
       'captcha_key': captchaKey,
       'channel': 'master',
@@ -294,7 +311,7 @@ abstract final class LoginHttp {
       ),
       'from_pv': 'main.my-information.my-login.0.click',
       'from_url': Uri.encodeComponent('bilibili://user_center/mine'),
-      'local_id': buvid,
+      'local_id': _buvid,
       'mobi_app': 'android_hd',
       'platform': 'android',
       's_locale': 'zh_CN',
@@ -328,11 +345,10 @@ abstract final class LoginHttp {
   static Future safeCenterGetInfo({
     required String tmpCode,
   }) async {
+    final Map<String, dynamic> params = {'tmp_code': tmpCode};
     final res = await Request().get(
       Api.safeCenterGetInfo,
-      queryParameters: {
-        'tmp_code': tmpCode,
-      },
+      queryParameters: params,
     );
     if (res.data['code'] == 0) {
       return {'status': true, 'data': res.data['data']};
@@ -343,6 +359,24 @@ abstract final class LoginHttp {
         'msg': res.data['message'],
         'data': res.data['data'],
       };
+    }
+  }
+
+  // 检查原生 iOS 验证码配置是否已失效
+  static Future<bool> isGeetestConfigUnavailable(String gt) async {
+    try {
+      final res = await Request().get<String>(
+        'https://api.geetest.com/gettype.php',
+        queryParameters: {'gt': gt, 'client_type': 'ios', 'pt': 20},
+        options: Options(
+          responseType: ResponseType.plain,
+          extra: {'account': const NoAccount()},
+        ),
+      );
+      return isMissingCaptchaConfig(res.data ?? '');
+    } catch (_) {
+      // Transport failures do not prove the registration is unavailable.
+      return false;
     }
   }
 
@@ -370,17 +404,32 @@ abstract final class LoginHttp {
     String? geeSeccode,
     String? geeValidate,
     String? recaptchaToken,
+    String? lotNumber,
+    String? captchaOutput,
+    String? passToken,
+    String? genTime,
     required String refererUrl,
   }) async {
+    // 对齐 B 站 passport-h5 风控页的真实协议：
+    //   v3 -> gee_challenge / gee_seccode / gee_validate
+    //   v4 -> gee_lot_number / gee_captcha_output / gee_pass_token / gee_gen_time
+    // 注意 v4 的字段带 `gee_` 前缀（无前缀会被服务端忽略，返回 -105）。
+    final bool isV4 = lotNumber != null && lotNumber.isNotEmpty;
     Map<String, String> data = {
       'disable_rcmd': '0',
       'sms_type': smsType ?? 'loginTelCheck',
       'tmp_code': tmpCode,
-      'gee_challenge': ?geeChallenge,
-      'gee_seccode': ?geeSeccode,
-      'gee_validate': ?geeValidate,
-      'recaptcha_token': ?recaptchaToken,
     };
+    if (!isV4) {
+      if (geeChallenge != null) data['gee_challenge'] = geeChallenge;
+      if (geeSeccode != null) data['gee_seccode'] = geeSeccode;
+      if (geeValidate != null) data['gee_validate'] = geeValidate;
+    }
+    if (recaptchaToken != null) data['recaptcha_token'] = recaptchaToken;
+    if (lotNumber != null) data['gee_lot_number'] = lotNumber;
+    if (captchaOutput != null) data['gee_captcha_output'] = captchaOutput;
+    if (passToken != null) data['gee_pass_token'] = passToken;
+    if (genTime != null) data['gee_gen_time'] = genTime;
     AppSign.appSign(data);
     final res = await Request().post(
       Api.safeCenterSmsCode,
@@ -447,13 +496,85 @@ abstract final class LoginHttp {
     }
   }
 
+  // 风控验证手机（scene=secLogin 新形态）：提交短信验证码，返回 data.code
+  static Future safeCenterSecVerify({
+    String? verifyType,
+    required String tmpCode,
+    required String captchaKey,
+    required String code,
+  }) async {
+    Map<String, String> data = {
+      'verify_type': verifyType ?? 'sms',
+      'tmp_code': tmpCode,
+      'captcha_key': captchaKey,
+      'code': code,
+    };
+    AppSign.appSign(data);
+    final res = await Request().post(
+      Api.safeCenterSecVerify,
+      data: data,
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {"Referer": "https://passport.bilibili.com/"},
+      ),
+    );
+    if (res.data is Map && res.data['code'] == 0) {
+      return {'status': true, 'data': res.data['data']};
+    }
+    return {
+      'status': false,
+      'code': res.data is Map ? res.data['code'] : -1,
+      'msg': res.data is Map ? res.data['message'] : '${res.data}',
+      'data': res.data is Map ? res.data['data'] : res.data,
+    };
+  }
+
+  // 风控验证成功后，用 code 换登录 cookie（从响应头 Set-Cookie 解析）
+  static Future webExchangeCookie({
+    required String source,
+    required String code,
+    required String goUrl,
+  }) async {
+    final Map<String, String> data = {
+      'source': source.isEmpty ? 'main_web' : source,
+      'code': code,
+      'go_url': goUrl,
+    };
+    final res = await Request().post(
+      Api.webExchangeCookie,
+      data: data,
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        responseType: ResponseType.plain,
+        headers: {"Referer": "https://passport.bilibili.com/"},
+      ),
+    );
+    final Map<String, String> cookies = <String, String>{};
+    final List<String>? setCookies = res.headers.map['set-cookie'];
+    if (setCookies != null) {
+      for (final raw in setCookies) {
+        final first = raw.split(';').first.trim();
+        final eq = first.indexOf('=');
+        if (eq > 0) {
+          final name = first.substring(0, eq).trim();
+          final value = first.substring(eq + 1).trim();
+          if (name.isNotEmpty && value.isNotEmpty) cookies[name] = value;
+        }
+      }
+    }
+    if (cookies.containsKey('SESSDATA') && cookies.containsKey('DedeUserID')) {
+      return {'status': true, 'cookies': cookies};
+    }
+    return {'status': false, 'cookies': cookies, 'msg': '未获取到登录凭证'};
+  }
+
   // 风控验证手机：用oauthCode换回accessToken
   static Future oauth2AccessToken({
     required String code,
   }) async {
     final Map<String, String> data = {
       'build': '2001100',
-      'buvid': buvid,
+      'buvid': _buvid,
       // 'c_locale': 'zh_CN',
       // 'channel': 'master',
       'code': code,
@@ -463,7 +584,7 @@ abstract final class LoginHttp {
       // 'device_platform': 'Android14vivo',
       'disable_rcmd': '0',
       'grant_type': 'authorization_code',
-      'local_id': buvid,
+      'local_id': _buvid,
       'mobi_app': 'android_hd',
       'platform': 'android',
       // 's_locale': 'zh_CN',
@@ -509,10 +630,9 @@ abstract final class LoginHttp {
 
   static Future<LoadingState<LoginDevicesData>> loginDevices() async {
     final account = Accounts.main;
-    final buvid = LoginUtils.buvid;
     final params = {
-      'local_id': buvid,
-      'buvid': buvid,
+      'local_id': _buvid,
+      'buvid': _buvid,
       'device_name': 'android',
       'device_platform': 'android',
       'csrf': account.csrf,

@@ -1,8 +1,13 @@
 import 'package:PiliPlus/common/widgets/badge.dart';
-import 'package:PiliPlus/models/common/video/video_quality.dart';
+import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
+import 'package:PiliPlus/models/video/play/url.dart' show Volume;
 import 'package:PiliPlus/models_new/download/download_info.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
+import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
+import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
+import 'package:PiliPlus/models_new/video/video_play_info/view_point.dart';
+import 'package:PiliPlus/pages/audio/view.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart'
     show MultiSelectData;
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -19,6 +24,7 @@ int downloadEntrySort(BiliDownloadEntryInfo a, BiliDownloadEntryInfo b) {
 class BiliDownloadEntryInfo with MultiSelectData {
   int mediaType;
   bool hasDashAudio;
+  bool audioOnly;
   bool isCompleted;
   int totalBytes;
   int downloadedBytes;
@@ -26,8 +32,11 @@ class BiliDownloadEntryInfo with MultiSelectData {
   String? typeTag;
   final String cover;
   int? videoQuality;
+  int? audioQuality;
   int preferedVideoQuality;
+  int? preferedAudioQuality;
   String qualityPithyDescription;
+  String? audioQualityPithyDescription;
   final int guessedTotalBytes;
   int totalTimeMilli;
   final int danmakuCount;
@@ -46,6 +55,9 @@ class BiliDownloadEntryInfo with MultiSelectData {
   EpInfo? ep;
   List<SegmentItemModel>? segments;
   SeasonInfo? seasonInfo;
+  List<Subtitle>? subtitles;
+  List<ViewPoint>? viewPoints;
+  Volume? volume;
 
   late String pageDirPath;
   late String entryDirPath;
@@ -67,15 +79,23 @@ class BiliDownloadEntryInfo with MultiSelectData {
     return title;
   }
 
-  Widget get qaBadge => PBadge(
-    text: videoQuality != null
-        ? VideoQuality.safeFromCode(videoQuality!)?.shortDesc ??
-              qualityPithyDescription
-        : qualityPithyDescription,
-    right: 6.0,
-    top: 6.0,
-    type: .gray,
-  );
+  Widget get qaBadge {
+    final String badge;
+    if (audioOnly) {
+      badge = '音频';
+    } else {
+      badge = videoQuality != null
+          ? VideoQuality.safeFromCode(videoQuality!)?.shortDesc ??
+                qualityPithyDescription
+          : qualityPithyDescription;
+    }
+    return PBadge(
+      text: badge,
+      right: 6.0,
+      top: 6.0,
+      type: .gray,
+    );
+  }
 
   DownloadPageInfo toDownloadPageInfo(String pageId, {int? sortKey}) =>
       DownloadPageInfo(
@@ -87,6 +107,36 @@ class BiliDownloadEntryInfo with MultiSelectData {
         seasonType: ep?.seasonType,
         entries: [this],
       );
+
+  void toVideoPage() {
+    if (ep case final ep?) {
+      if (ep.from == VideoType.pugv.name) {
+        PageUtils.viewPugv(
+          seasonId: seasonId,
+          epId: ep.episodeId,
+        );
+      } else {
+        PageUtils.viewPgc(
+          seasonId: seasonId,
+          epId: ep.episodeId,
+        );
+      }
+      return;
+    }
+    PageUtils.toVideoPage(
+      aid: avid,
+      bvid: bvid,
+      cid: cid,
+      epId: ep?.episodeId,
+      title: title,
+      cover: cover,
+      dimension: pageData?.dimension,
+    );
+  }
+
+  void toAudioPage() {
+    AudioPage.toAudioPage(offline: true, cid: cid);
+  }
 
   Widget moreBtn(ColorScheme colorScheme) => SizedBox(
     width: 29,
@@ -102,32 +152,13 @@ class BiliDownloadEntryInfo with MultiSelectData {
       itemBuilder: (_) => [
         PopupMenuItem(
           height: 38,
+          onTap: toAudioPage,
+          child: const Text('听音频', style: TextStyle(fontSize: 13)),
+        ),
+        PopupMenuItem(
+          height: 38,
+          onTap: toVideoPage,
           child: const Text('查看详情页', style: TextStyle(fontSize: 13)),
-          onTap: () {
-            if (ep case final ep?) {
-              if (ep.from == VideoType.pugv.name) {
-                PageUtils.viewPugv(
-                  seasonId: seasonId,
-                  epId: ep.episodeId,
-                );
-              } else {
-                PageUtils.viewPgc(
-                  seasonId: seasonId,
-                  epId: ep.episodeId,
-                );
-              }
-              return;
-            }
-            PageUtils.toVideoPage(
-              aid: avid,
-              bvid: bvid,
-              cid: cid,
-              epId: ep?.episodeId,
-              title: title,
-              cover: cover,
-              isVertical: pageData?.isVertical ?? false,
-            );
-          },
         ),
         if (PlatformUtils.isDesktop)
           PopupMenuItem(
@@ -157,6 +188,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
   BiliDownloadEntryInfo({
     this.mediaType = 1,
     this.hasDashAudio = false,
+    this.audioOnly = false,
     required this.isCompleted,
     required this.totalBytes,
     required this.downloadedBytes,
@@ -164,8 +196,11 @@ class BiliDownloadEntryInfo with MultiSelectData {
     this.typeTag,
     required this.cover,
     this.videoQuality,
+    this.audioQuality,
     required this.preferedVideoQuality,
+    this.preferedAudioQuality,
     this.qualityPithyDescription = '',
+    this.audioQualityPithyDescription,
     required this.guessedTotalBytes,
     required this.totalTimeMilli,
     required this.danmakuCount,
@@ -184,53 +219,68 @@ class BiliDownloadEntryInfo with MultiSelectData {
     this.ep,
     this.segments,
     this.seasonInfo,
+    this.subtitles,
+    this.viewPoints,
+    this.volume,
   });
 
-  factory BiliDownloadEntryInfo.fromJson(Map<String, dynamic> json) =>
-      BiliDownloadEntryInfo(
-        mediaType: json['media_type'] as int,
-        hasDashAudio: json['has_dash_audio'] as bool,
-        isCompleted: json['is_completed'] as bool,
-        totalBytes: json['total_bytes'] as int,
-        downloadedBytes: json['downloaded_bytes'] as int,
-        title: json['title'] as String,
-        typeTag: json['type_tag'] as String?,
-        cover: json['cover'] as String,
-        videoQuality: json['video_quality'] as int?,
-        preferedVideoQuality: json['prefered_video_quality'] as int,
-        qualityPithyDescription: json['quality_pithy_description'] as String,
-        guessedTotalBytes: json['guessed_total_bytes'] as int,
-        totalTimeMilli: json['total_time_milli'] as int,
-        danmakuCount: json['danmaku_count'] as int,
-        timeUpdateStamp: json['time_update_stamp'] as int,
-        timeCreateStamp: json['time_create_stamp'] as int,
-        canPlayInAdvance: json['can_play_in_advance'] as bool,
-        interruptTransformTempFile:
-            json['interrupt_transform_temp_file'] as bool,
-        avid: json['avid'] as int,
-        spid: json['spid'] as int?,
-        bvid: json['bvid'] as String,
-        ownerId: json['owner_id'] as int?,
-        ownerName: json['owner_name'] as String?,
-        pageData: json['page_data'] != null
-            ? PageInfo.fromJson(json['page_data'] as Map<String, dynamic>)
-            : null,
-        seasonId: json['season_id'] as String?,
-        source: json['source'] != null
-            ? SourceInfo.fromJson(json['source'] as Map<String, dynamic>)
-            : null,
-        ep: json['ep'] != null
-            ? EpInfo.fromJson(json['ep'] as Map<String, dynamic>)
-            : null,
-        segments: SegmentItemModel.fromCache(json['segments']),
-        seasonInfo: json['season_info'] != null
-            ? SeasonInfo.fromJson(json['season_info'] as Map<String, dynamic>)
-            : null,
-      );
+  factory BiliDownloadEntryInfo.fromJson(
+    Map<String, dynamic> json,
+    String entryDirPath,
+  ) => BiliDownloadEntryInfo(
+    mediaType: json['media_type'] as int,
+    hasDashAudio: json['has_dash_audio'] as bool,
+    audioOnly: json['audio_only'] ?? false,
+    isCompleted: json['is_completed'] as bool,
+    totalBytes: json['total_bytes'] as int,
+    downloadedBytes: json['downloaded_bytes'] as int,
+    title: json['title'] as String,
+    typeTag: json['type_tag'] as String?,
+    cover: json['cover'] as String,
+    videoQuality: json['video_quality'] as int?,
+    audioQuality: json['audio_quality'] as int?,
+    preferedVideoQuality: json['prefered_video_quality'] as int,
+    preferedAudioQuality: json['prefered_audio_quality'] as int?,
+    qualityPithyDescription: json['quality_pithy_description'] as String,
+    audioQualityPithyDescription:
+        json['audio_quality_pithy_description'] as String?,
+    guessedTotalBytes: json['guessed_total_bytes'] as int,
+    totalTimeMilli: json['total_time_milli'] as int,
+    danmakuCount: json['danmaku_count'] as int,
+    timeUpdateStamp: json['time_update_stamp'] as int,
+    timeCreateStamp: json['time_create_stamp'] as int,
+    canPlayInAdvance: json['can_play_in_advance'] as bool,
+    interruptTransformTempFile: json['interrupt_transform_temp_file'] as bool,
+    avid: json['avid'] as int,
+    spid: json['spid'] as int?,
+    bvid: json['bvid'] as String,
+    ownerId: json['owner_id'] as int?,
+    ownerName: json['owner_name'] as String?,
+    pageData: json['page_data'] != null
+        ? PageInfo.fromJson(json['page_data'] as Map<String, dynamic>)
+        : null,
+    seasonId: json['season_id'] is int
+        ? json['season_id'].toString()
+        : json['season_id'] as String?,
+    source: json['source'] != null
+        ? SourceInfo.fromJson(json['source'] as Map<String, dynamic>)
+        : null,
+    ep: json['ep'] != null
+        ? EpInfo.fromJson(json['ep'] as Map<String, dynamic>)
+        : null,
+    segments: SegmentItemModel.fromCache(json['segments']),
+    seasonInfo: json['season_info'] != null
+        ? SeasonInfo.fromJson(json['season_info'] as Map<String, dynamic>)
+        : null,
+    subtitles: LocalSubtitle.fromCache(json['subtitles'], entryDirPath),
+    viewPoints: ViewPoint.fromCache(json['view_points']),
+    volume: .fromCache(json['volume']),
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'media_type': mediaType,
     'has_dash_audio': hasDashAudio,
+    'audio_only': audioOnly,
     'is_completed': isCompleted,
     'total_bytes': totalBytes,
     'downloaded_bytes': downloadedBytes,
@@ -238,8 +288,11 @@ class BiliDownloadEntryInfo with MultiSelectData {
     'type_tag': ?typeTag,
     'cover': cover,
     'video_quality': ?videoQuality,
+    'audio_quality': ?audioQuality,
     'prefered_video_quality': preferedVideoQuality,
+    'prefered_audio_quality': ?preferedAudioQuality,
     'quality_pithy_description': qualityPithyDescription,
+    'audio_quality_pithy_description': ?audioQualityPithyDescription,
     'guessed_total_bytes': guessedTotalBytes,
     'total_time_milli': totalTimeMilli,
     'danmaku_count': danmakuCount,
@@ -258,6 +311,9 @@ class BiliDownloadEntryInfo with MultiSelectData {
     'ep': ?ep?.toJson(),
     'segments': ?segments?.map((e) => e.toJson()).toList(),
     'season_info': ?seasonInfo?.toJson(),
+    'subtitles': ?subtitles?.map((e) => e.toJson()).toList(),
+    'view_points': ?viewPoints?.map((e) => e.toJson()).toList(),
+    'volume': ?volume?.toJson(),
   };
 
   @override
@@ -339,9 +395,10 @@ class PageInfo {
   final String? downloadTitle;
   final String? downloadSubtitle;
 
-  bool get cacheWidth => width <= height;
+  bool get isCacheWidth => width <= height;
 
-  bool get isVertical => rotate == 1 ? width > height : height > width;
+  Dimension get dimension =>
+      Dimension(rotate: rotate == 1, width: width, height: height);
 
   PageInfo({
     required this.cid,
@@ -496,6 +553,7 @@ enum DownloadStatus {
   failDownloadAudio('音频下载失败'),
   failDanmaku('获取弹幕失败'),
   failPlayUrl('获取播放地址失败'),
+  noAudioFile('无独立音频文件'),
   pause('暂停中'),
   wait('等待中'),
   ;

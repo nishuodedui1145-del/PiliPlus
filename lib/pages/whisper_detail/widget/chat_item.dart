@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/badge.dart';
-import 'package:PiliPlus/common/widgets/emote_tooltip.dart';
+import 'package:PiliPlus/common/widgets/emote_tooltip_builder.dart';
 import 'package:PiliPlus/common/widgets/gesture/tap_gesture_recognizer.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/image_viewer/hero.dart';
@@ -14,16 +14,16 @@ import 'package:PiliPlus/grpc/bilibili/im/interfaces/v1.pb.dart'
 import 'package:PiliPlus/grpc/bilibili/im/type.pb.dart' show Msg, MsgType;
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/models/common/image_preview_type.dart';
+import 'package:PiliPlus/pages/article/view.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
-import 'package:PiliPlus/utils/extension/num_ext.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
-import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 class ChatItem extends StatelessWidget {
@@ -180,25 +180,29 @@ class ChatItem extends StatelessWidget {
         case MsgType.EN_MSG_TYPE_PIC || MsgType.EN_MSG_TYPE_CUSTOM_FACE:
           return msgTypePic_2(content);
         case MsgType.EN_MSG_TYPE_SHARE_V2:
-          return msgTypeShareV2_7(content, textColor);
+          return msgTypeShareV2_7(content, textColor, theme);
         case MsgType.EN_MSG_TYPE_VIDEO_CARD:
           return msgTypeVideoCard_11(theme, content, textColor);
         case MsgType.EN_MSG_TYPE_ARTICLE_CARD:
-          return msgTypeArticleCard_12(content, textColor);
+          return msgTypeArticleCard_12(theme, content, textColor);
         case MsgType.EN_MSG_TYPE_COMMON_SHARE_CARD:
-          return msgTypeCommonShareCard_14(content, textColor);
+          return msgTypeCommonShareCard_14(theme, content, textColor);
         default:
           if (item.msgType == 16) {
             return msgType_16(theme, content, textColor);
           }
-          return def(textColor);
+          return def(theme, textColor);
       }
     } catch (err) {
-      return def(textColor, err: err);
+      return def(theme, textColor, err: err);
     }
   }
 
-  Widget msgTypeCommonShareCard_14(dynamic content, Color textColor) {
+  Widget msgTypeCommonShareCard_14(
+    ThemeData theme,
+    dynamic content,
+    Color textColor,
+  ) {
     if (content['source'] == '直播') {
       return GestureDetector(
         behavior: .opaque,
@@ -224,7 +228,7 @@ class ChatItem extends StatelessWidget {
                 letterSpacing: 0.6,
                 height: 1.5,
                 color: textColor,
-                fontWeight: FontWeight.bold,
+                fontWeight: theme.bold,
               ),
             ),
             const SizedBox(height: 1),
@@ -241,47 +245,53 @@ class ChatItem extends StatelessWidget {
         ),
       );
     } else {
-      return def(textColor);
+      return def(theme, textColor);
     }
   }
 
-  Widget msgTypeArticleCard_12(dynamic content, Color textColor) {
+  Widget msgTypeArticleCard_12(
+    ThemeData theme,
+    dynamic content,
+    Color textColor,
+  ) {
     return GestureDetector(
       behavior: .opaque,
-      onTap: () => Get.toNamed(
-        '/articlePage',
-        parameters: {
-          'id': '${content['rid']}',
-          'type': "read",
-        },
+      onTap: () => ArticlePage.toArticlePage(
+        id: content['rid'].toString(),
+        type: .read,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              for (final i in content['image_urls'])
-                NetworkImgLayer(
-                  width: 130,
-                  height: 73.125,
-                  src: i,
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            content['title'] ?? "",
-            style: TextStyle(
-              letterSpacing: 0.6,
-              height: 1.5,
-              color: textColor,
-              fontWeight: FontWeight.bold,
+          if (content['image_urls'] case final List urls
+              when urls.isNotEmpty) ...[
+            Row(
+              children: [
+                for (final url in urls)
+                  NetworkImgLayer(
+                    width: 130,
+                    height: 73.125,
+                    src: url,
+                  ),
+              ],
             ),
-          ),
-          if (content['summary'] != null && content['summary'] != '') ...[
+            const SizedBox(height: 6),
+          ],
+          if (content['title'] case final String title when title.isNotEmpty)
+            Text(
+              title,
+              style: TextStyle(
+                letterSpacing: 0.6,
+                height: 1.5,
+                color: textColor,
+                fontWeight: theme.bold,
+              ),
+            ),
+          if (content['summary'] case final String summary
+              when summary.isNotEmpty) ...[
             const SizedBox(height: 1),
             Text(
-              content['summary'],
+              summary,
               style: TextStyle(
                 letterSpacing: 0.6,
                 height: 1.5,
@@ -316,7 +326,7 @@ class ChatItem extends StatelessWidget {
                 letterSpacing: 0.6,
                 height: 1.5,
                 color: textColor,
-                fontWeight: FontWeight.bold,
+                fontWeight: theme.bold,
               ),
             ),
             for (final i in content['sub_cards'])
@@ -370,7 +380,7 @@ class ChatItem extends StatelessWidget {
                               letterSpacing: 0.6,
                               height: 1.5,
                               color: textColor,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: theme.bold,
                             ),
                           ),
                           Text(
@@ -403,7 +413,11 @@ class ChatItem extends StatelessWidget {
     );
   }
 
-  Widget msgTypeVideoCard_11(ThemeData theme, content, Color textColor) {
+  Widget msgTypeVideoCard_11(
+    ThemeData theme,
+    content,
+    Color textColor,
+  ) {
     String? attachMsg;
     try {
       attachMsg = content['attach_msg']?['content'];
@@ -416,92 +430,91 @@ class ChatItem extends StatelessWidget {
           borderRadius: Style.mdRadius,
           color: theme.colorScheme.onInverseSurface,
         ),
-        child: LayoutBuilder(
-          builder: (_, constrains) {
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () async {
-                try {
-                  SmartDialog.showLoading();
-                  final bvid = content["bvid"];
-                  final res = await SearchHttp.ab2cWithDimension(bvid: bvid);
-                  final cid = res?.cid;
-                  SmartDialog.dismiss();
-                  if (cid != null) {
-                    PageUtils.toVideoPage(
-                      bvid: bvid,
-                      cid: cid,
-                      cover: content['cover'],
-                      dimension: res!.dimension,
-                      // title: res.title,
-                    );
-                  }
-                } catch (err) {
-                  SmartDialog.dismiss();
-                  SmartDialog.showToast(err.toString());
-                }
-              },
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: GestureDetector(
+          behavior: .opaque,
+          onTap: () async {
+            try {
+              SmartDialog.showLoading();
+              final bvid = content["bvid"];
+              final res = await SearchHttp.ab2cWithDimension(
+                bvid: bvid,
+              );
+              final cid = res?.cid;
+              SmartDialog.dismiss();
+              if (cid != null) {
+                PageUtils.toVideoPage(
+                  bvid: bvid,
+                  cid: cid,
+                  cover: content['cover'],
+                  dimension: res!.dimension,
+                  // title: res.title,
+                );
+              }
+            } catch (err) {
+              SmartDialog.dismiss();
+              SmartDialog.showToast(err.toString());
+            }
+          },
+          child: Column(
+            crossAxisAlignment: .stretch,
+            children: [
+              Stack(
+                clipBehavior: .none,
                 children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      NetworkImgLayer(
-                        width: constrains.maxWidth,
-                        height: constrains.maxWidth / Style.aspectRatio16x9,
-                        src: content['cover'],
-                        borderRadius: const .vertical(top: Style.imgRadius),
-                      ),
-                      PBadge(
-                        left: 6,
-                        bottom: 6,
-                        type: .gray,
-                        text: content['times'] == 0
-                            ? '--:--'
-                            : DurationUtils.formatDuration(content['times']),
-                      ),
-                    ],
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      content['times'] == 0 ? '内容已失效' : content['title'],
-                      style: TextStyle(
-                        letterSpacing: 0.6,
-                        height: 1.5,
-                        color: textColor,
-                        fontWeight: FontWeight.bold,
-                      ),
+                  AspectRatio(
+                    aspectRatio: Style.aspectRatio16x9,
+                    child: NetworkImgLayer.adaptive(
+                      src: content['cover'],
+                      borderRadius: const .vertical(top: Style.imgRadius),
                     ),
                   ),
-                  if (attachMsg?.isNotEmpty ?? false)
-                    Container(
-                      margin: const .fromLTRB(12, 0, 12, 8),
-                      padding: const .symmetric(horizontal: 11, vertical: 3.5),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        borderRadius: const .all(.circular(6)),
-                      ),
-                      child: msgTypeText_1(
-                        theme,
-                        content: content['attach_msg'],
-                        textColor: textColor,
-                      ),
-                    ),
+                  PBadge(
+                    left: 6,
+                    bottom: 6,
+                    type: .gray,
+                    text: content['times'] == 0
+                        ? '--:--'
+                        : DurationUtils.formatDuration(content['times']),
+                  ),
                 ],
               ),
-            );
-          },
+              Padding(
+                padding: const .symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Text(
+                  content['times'] == 0 ? '内容已失效' : content['title'],
+                  style: TextStyle(
+                    letterSpacing: 0.6,
+                    height: 1.5,
+                    color: textColor,
+                    fontWeight: theme.bold,
+                  ),
+                ),
+              ),
+              if (attachMsg?.isNotEmpty ?? false)
+                Container(
+                  margin: const .fromLTRB(12, 0, 12, 8),
+                  padding: const .symmetric(horizontal: 11, vertical: 3.5),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    borderRadius: const .all(.circular(6)),
+                  ),
+                  child: msgTypeText_1(
+                    theme,
+                    content: content['attach_msg'],
+                    textColor: textColor,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget msgTypeShareV2_7(dynamic content, Color textColor) {
+  Widget msgTypeShareV2_7(dynamic content, Color textColor, ThemeData theme) {
     String? type;
     GestureTapCallback onTap;
     switch (content['source']) {
@@ -546,12 +559,9 @@ class ChatItem extends StatelessWidget {
       // article
       case 6:
         type = '专栏';
-        onTap = () => Get.toNamed(
-          '/articlePage',
-          parameters: {
-            'id': '${content['id']}',
-            'type': 'read',
-          },
+        onTap = () => ArticlePage.toArticlePage(
+          id: content['id'].toString(),
+          type: .read,
         );
         break;
 
@@ -589,7 +599,7 @@ class ChatItem extends StatelessWidget {
               letterSpacing: 0.6,
               height: 1.5,
               color: textColor,
-              fontWeight: FontWeight.bold,
+              fontWeight: theme.bold,
             ),
           ),
           if (content['source'] == 6 &&
@@ -601,7 +611,7 @@ class ChatItem extends StatelessWidget {
                 letterSpacing: 0.6,
                 height: 1.5,
                 color: textColor,
-                fontWeight: FontWeight.bold,
+                fontWeight: theme.bold,
               ),
             ),
           ],
@@ -762,7 +772,7 @@ class ChatItem extends StatelessWidget {
             Text(
               content['title'],
               style: theme.textTheme.titleMedium!.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: theme.bold,
               ),
             ),
             Divider(color: theme.colorScheme.primary.withValues(alpha: 0.05)),
@@ -798,44 +808,30 @@ class ChatItem extends StatelessWidget {
 
   Widget msgTypePictureCard_13(dynamic content) {
     final String? url = content['jump_url'];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxWidth = math.max(400.0, constraints.maxWidth);
-        Widget child = ClipRRect(
-          borderRadius: Style.mdRadius,
-          child: CachedNetworkImage(
-            width: maxWidth,
-            gaplessPlayback: true,
-            memCacheWidth: maxWidth.cacheSize(context),
-            imageUrl: ImageUtils.thumbnailUrl(content['pic_url']),
-            placeholder: (_, _) => const SizedBox.shrink(),
-          ),
-        );
-        if (url != null && url.isNotEmpty) {
-          child = GestureDetector(
-            onTap: () => PiliScheme.routePushFromUrl(url),
-            child: child,
-          );
-        }
-        return Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            width: maxWidth,
-            child: child,
-          ),
-        );
-      },
+    Widget child = ClipRRect(
+      borderRadius: Style.mdRadius,
+      child: CachedNetworkImage(
+        gaplessPlayback: true,
+        imageUrl: ImageUtils.thumbnailUrl(content['pic_url']),
+      ),
     );
+    if (url != null && url.isNotEmpty) {
+      child = GestureDetector(
+        onTap: () => PiliScheme.routePushFromUrl(url),
+        child: child,
+      );
+    }
+    return SizedBox(width: 400.0, child: child);
   }
 
-  Widget def(Color textColor, {err}) {
+  Widget def(ThemeData theme, Color textColor, {err}) {
     return Text(
       '${item.content}${err != null ? '\n\ntype: ${msgTypeFromValue(item.msgType)}\nerr: $err' : ''}',
       style: TextStyle(
         letterSpacing: 0.6,
         height: 1.5,
         color: textColor,
-        fontWeight: FontWeight.bold,
+        fontWeight: theme.bold,
       ),
     );
   }

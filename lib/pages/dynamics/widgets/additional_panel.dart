@@ -7,6 +7,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/vote.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -403,7 +404,7 @@ Widget? addWidget(
           onTap: () => showVoteDialog(
             context,
             vote.voteId!,
-            idStr is int
+            dynamicId: idStr is int
                 ? idStr
                 : idStr is String
                 ? int.parse(idStr)
@@ -460,7 +461,7 @@ Widget? addWidget(
                   onPressed: () => showVoteDialog(
                     context,
                     vote.voteId!,
-                    idStr is int
+                    dynamicId: idStr is int
                         ? idStr
                         : idStr is String
                         ? int.parse(idStr)
@@ -494,18 +495,15 @@ Widget? addWidget(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
+              spacing: 10,
               children: [
-                if (content.cover?.isNotEmpty == true) ...[
+                if (content.cover case final cover? when cover.isNotEmpty)
                   NetworkImgLayer(
                     width: 45,
                     height: 45,
-                    src: content.cover,
-                    borderRadius: const BorderRadius.all(
-                      Radius.circular(6),
-                    ),
+                    src: cover,
+                    borderRadius: const .all(.circular(6)),
                   ),
-                  const SizedBox(width: 10),
-                ],
                 Expanded(
                   child: Column(
                     spacing: 2,
@@ -634,8 +632,8 @@ Widget? addWidget(
                         alignment: Alignment.center,
                         child: Text(
                           content.matchInfo!.centerTop!.join(' '),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
+                          style: TextStyle(
+                            fontWeight: theme.bold,
                             fontSize: 16,
                           ),
                         ),
