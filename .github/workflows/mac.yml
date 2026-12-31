@@ -34,6 +34,22 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 macOS
 
+      - name: Select Xcode 26 or guard macOS 26 SDK API
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE26" ]; then
+            echo "Selecting $XCODE26"
+            sudo xcode-select -s "$XCODE26/Contents/Developer"
+          fi
+          xcodebuild -version
+          SDK_VER=$(xcrun --sdk macosx --show-sdk-version)
+          echo "macOS SDK version: $SDK_VER"
+          SDK_MAJOR=${SDK_VER%%.*}
+          if [ "$SDK_MAJOR" -lt 26 ]; then
+            python3 -c "import glob, pathlib, re; [(p.write_text(re.sub(r'if\s+#available\([^)]*\)\s*,\s*path\.isUltraConstrained\s*\{', 'if false {', p.read_text('utf-8')), 'utf-8'), print('Patched:', p)) for f in glob.glob(str(pathlib.Path.home() / '.pub-cache/hosted/pub.dev/connectivity_plus-*/macos/**/*.swift'), recursive=True) for p in [pathlib.Path(f)] if 'isUltraConstrained' in p.read_text('utf-8')]"
+          fi
+
       - name: Build Mac
         run: flutter build macos --release --dart-define-from-file=pili_release.json --no-pub
 
