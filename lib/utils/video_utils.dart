@@ -24,12 +24,31 @@ abstract final class VideoUtils {
   static const _proxyTf = 'proxy-tf-all-ws.bilivideo.com';
 
   static final _mirrorRegex = RegExp(
-    r'^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)/upgcxcode',
+    r'^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)(?::\d{1,5})?/upgcxcode',
   );
 
   static final _mCdnTfRegex = RegExp(
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
   );
+
+  static bool isAkamaiUrl(String url) =>
+      Uri.tryParse(url)?.host == CDNService.akamai.host;
+
+  /// Akamai 节点拒绝开放式 Range 请求（如 bytes=0- 或不带 Range 返回 403），
+  /// 需要让 FFmpeg 使用有界分段请求；该选项对同一条目所有轨道生效，
+  /// 因此仅在实际使用的轨道全部为 Akamai 地址时启用。
+  static bool needsAkamaiBoundedRange(
+    String videoSource,
+    String? audioSource, {
+    bool onlyAudio = false,
+  }) {
+    final useAudioOnly =
+        onlyAudio && audioSource != null && audioSource.isNotEmpty;
+    final video = useAudioOnly ? audioSource : videoSource;
+    final audio = useAudioOnly ? null : audioSource;
+    if (!isAkamaiUrl(video)) return false;
+    return audio == null || audio.isEmpty || isAkamaiUrl(audio);
+  }
 
   static String getCdnUrl(
     Iterable<String> urls, {
@@ -67,7 +86,9 @@ abstract final class VideoUtils {
         } else {
           if (defaultCDNService == CDNService.backupUrl ||
               (isAudio && disableAudioCDN)) {
-            return url;
+            // Keep the signed host, but normalize an explicit port
+            // (e.g. :4483) to 443.
+            return uri.hasPort ? uri.replace(port: 443).toString() : url;
           }
           return uri
               .replace(host: defaultCDNService.host, port: 443)

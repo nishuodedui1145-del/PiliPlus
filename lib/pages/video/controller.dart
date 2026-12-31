@@ -93,6 +93,7 @@ class VideoDetailController extends GetxController
   int? pgcType;
   late final String heroTag;
   late final RxString cover;
+  late final PlayOwner playOwner;
 
   // 视频类型 默认投稿视频
   late final VideoType videoType;
@@ -1582,7 +1583,15 @@ class VideoDetailController extends GetxController
           );
           return ModalBottomSheetLayout.width(child: child);
         },
-      );
+      ).whenComplete(() {
+        if (isClosed) return;
+        if (_autoPlay.rawValue || plPlayerController.preInitPlayer) {
+          if (PlPlayerController.playOwner != playOwner) {
+            PlPlayerController.setPlayOwner(playOwner);
+            initPlayerIfNeeded(false);
+          }
+        }
+      });
     }
   }
 
