@@ -456,6 +456,7 @@ class HeaderControlState extends State<HeaderControl>
                         VideoUtils.cdnService = result;
                         setting.put(SettingBoxKey.CDNService, result.name);
                         SmartDialog.showToast('已设置为 ${result.desc}，正在重载视频');
+                        BtrProxyServer.instance.resetForNewVideo();
                         videoDetailCtr.queryVideoUrl(fromReset: true);
                       }
                     },

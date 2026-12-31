@@ -544,5 +544,194 @@ void main() {
 
       expect(SidxParser.parseSidx(bytes, 0), isNull);
     });
+
+    test('11. isRelayUrl / isSwappableUposUrl 拦截 mcdn 与 /v1/resource/ 并不污染 applyRacerHint', () {
+      const mcdnUrl =
+          'https://xy123x.mcdn.bilivideo.cn:4483/v1/resource/12345.m4s?os=mcdn&deadline=9999999999';
+      const akamaiUrl =
+          'https://upos-hz-mirrorakam.akamaized.net/upgcxcode/01/video.m4s?hdnts=abc';
+      const normalUrl =
+          'https://upos-sz-mirrorcos.bilivideo.com:4483/upgcxcode/01/video.m4s?deadline=9999999999';
+
+      expect(CdnPool.isRelayUrl(mcdnUrl), isTrue);
+      expect(CdnPool.isSwappableUposUrl(mcdnUrl), isFalse);
+      expect(CdnPool.isSwappableUposUrl(akamaiUrl), isFalse);
+      expect(CdnPool.isSwappableUposUrl(normalUrl), isTrue);
+
+      final akamaiPool = CdnPool(originalUrls: [akamaiUrl]);
+      akamaiPool.applyRacerHint('upos-sz-mirrorali.bilivideo.com', 5 * 1024 * 1024);
+      expect(akamaiPool.hasRacerHint, isFalse);
+
+      final mcdnPool = CdnPool(originalUrls: [mcdnUrl]);
+      mcdnPool.applyRacerHint('upos-sz-mirrorali.bilivideo.com', 5 * 1024 * 1024);
+      expect(mcdnPool.hasRacerHint, isFalse);
+    });
+
+    test('12. CdnRacer 跨分组竞速不受旧分组迟滞阻挡', () async {
+      final serverFast = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serverSlow = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async {
+        await serverFast.close(force: true);
+        await serverSlow.close(force: true);
+      });
+
+      final payload = Uint8List(64 * 1024);
+      serverFast.listen((req) async {
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes 0-${payload.length - 1}/${payload.length}',
+        );
+        req.response.headers.contentLength = payload.length;
+        req.response.add(payload);
+        await req.response.close();
+      });
+      serverSlow.listen((req) async {
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes 0-${payload.length - 1}/${payload.length}',
+        );
+        req.response.headers.contentLength = payload.length;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        req.response.add(payload);
+        await req.response.close();
+      });
+
+      final racer = CdnRacer(
+        ttlMs: 300000,
+        hysteresisFactor: 1.2,
+      );
+      final res1 = await racer.raceThroughput(
+        candidates: ['127.0.0.1:${serverFast.port}'],
+        sampleUrl: 'http://127.0.0.1:${serverFast.port}/video.m4s',
+        group: 'overseas',
+      );
+      expect(res1?.group, equals('overseas'));
+
+      // 切换分组为 mainland，即使新节点更慢也必须更新缓存而不是被旧分组迟滞拦截
+      final res2 = await racer.raceThroughput(
+        candidates: ['127.0.0.1:${serverSlow.port}'],
+        sampleUrl: 'http://127.0.0.1:${serverSlow.port}/video.m4s',
+        group: 'mainland',
+      );
+      expect(res2?.group, equals('mainland'));
+      expect(res2?.host, equals('127.0.0.1:${serverSlow.port}'));
+    });
+
+    test('13. probeHead 单次瞬时失败不会重复计分永久封禁节点', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        req.response.statusCode = HttpStatus.internalServerError;
+        await req.response.close();
+      });
+
+      final url = 'http://127.0.0.1:${server.port}/video.m4s';
+      final pool = CdnPool(originalUrls: [url]);
+      final downloader = MultiRangeDownloader();
+      final token = CancellationToken();
+
+      try {
+        await downloader.probeHead(
+          start: 0,
+          end: 1023,
+          pool: pool,
+          token: token,
+        );
+      } catch (_) {}
+
+      // strikeLimit == 2；仅一次失败不得直接触发永久封禁
+      expect(pool.banList.allows(url), isTrue);
+    });
+
+    test('14. 起播异常（非取消）仍能触发 302 直链让路而非 502', () async {
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => upstream.close(force: true));
+      upstream.listen((req) async {
+        req.response.statusCode = HttpStatus.forbidden;
+        await req.response.close();
+      });
+
+      final server = BtrProxyServer.instance;
+      await server.ensureStarted();
+      addTearDown(() => server.stop(force: true));
+
+      final targetUrl = 'http://127.0.0.1:${upstream.port}/video.m4s';
+      final proxyUrl = server.buildProxyUrl(
+        targetUrl,
+        threads: 2,
+        kind: 'video',
+        group: 'auto',
+      );
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final req = await client.getUrl(Uri.parse(proxyUrl))
+        ..followRedirects = false;
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1023');
+      final resp = await req.close();
+      await resp.drain<void>();
+
+      expect(resp.statusCode, equals(HttpStatus.found));
+      expect(resp.headers.value(HttpHeaders.locationHeader), equals(targetUrl));
+    });
+
+    test('15. 顶头 1 字节兜底遇到单字节请求时不发送反向 Range (bytes=(end+1)-end)', () async {
+      var sawInvalidRange = false;
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => upstream.close(force: true));
+      upstream.listen((req) async {
+        final range = req.headers.value(HttpHeaders.rangeHeader) ?? '';
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range);
+        if (m != null) {
+          final s = int.parse(m.group(1)!);
+          final e = int.parse(m.group(2)!);
+          if (s > e) {
+            sawInvalidRange = true;
+            req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+            await req.response.close();
+            return;
+          }
+        }
+        if (range == 'bytes=0-0') {
+          req.response.statusCode = HttpStatus.partialContent;
+          req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-0/100');
+          req.response.headers.contentLength = 1;
+          req.response.add([0x42]);
+          await req.response.close();
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 2200));
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-0/100');
+        req.response.headers.contentLength = 1;
+        req.response.add([0x42]);
+        await req.response.close();
+      });
+
+      final server = BtrProxyServer.instance;
+      await server.ensureStarted();
+      addTearDown(() => server.stop(force: true));
+
+      final targetUrl = 'http://127.0.0.1:${upstream.port}/single_byte.m4s';
+      final proxyUrl = server.buildProxyUrl(
+        targetUrl,
+        threads: 2,
+        kind: 'video',
+        group: 'auto',
+      );
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final req = await client.getUrl(Uri.parse(proxyUrl));
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+      final resp = await req.close();
+      final body = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
+
+      expect(sawInvalidRange, isFalse);
+      expect(resp.statusCode, equals(HttpStatus.partialContent));
+      expect(body, equals([0x42]));
+    });
   });
 }

@@ -276,42 +276,12 @@ class BtrProxyServer {
     if (!force) {
       final inFlight = _activeTokens.length;
       if (inFlight > 0) {
-        // 广播取消所有在途请求 (复用现有 CancellationToken)
-        for (final token in List.of(_activeTokens)) {
-          try {
-            token.cancel('代理停止: 广播取消在途请求');
-          } catch (_) {}
-        }
-        for (final downloader in _downloaderCache.values) {
-          try {
-            downloader.cancelAll('代理停止: 广播取消在途请求');
-          } catch (_) {}
-        }
-
-        // 宽限期：给 1 次判定（3秒）等待在途自然退出
-        if (_stopRetryCount < _maxStopRetries) {
-          _stopRetryCount++;
-          BtrLog.log(
-            '[BTR] 代理停止: 已广播取消在途 ($inFlight 个)，等待宽限期 (3s) 自然退出，第 $_stopRetryCount 次判定',
-          );
-          _scheduledStopTimer = Timer(const Duration(seconds: 3), () {
-            _scheduledStopTimer = null;
-            stop(force: false);
-          });
-          return;
-        } else {
-          BtrLog.log(
-            '[BTR] 代理强制停止: 在途=$inFlight 宽限期耗尽',
-          );
-          for (final token in List.of(_activeTokens)) {
-            try {
-              token.cancel('代理强制停止: 宽限期耗尽');
-            } catch (e) {
-              BtrLog.log('[BTR] 强制取消在途连接异常: ${BtrLog.redact(e)}');
-            }
-          }
-          _activeTokens.clear();
-        }
+        // 保护正在播放的视频：非强制停止且仍有活跃请求时，绝不广播取消在途请求，
+        // 仅跳过停止（待播放器真正退出后由新的 scheduleStop 收尾）。
+        BtrLog.log(
+          '[BTR] 代理停止跳过: 仍有活跃请求 ($inFlight 个)，保护正在播放的视频',
+        );
+        return;
       } else {
         final now = DateTime.now().millisecondsSinceEpoch;
         if (_lastRequestTimestamp > 0 && now - _lastRequestTimestamp < 3000) {
@@ -730,11 +700,13 @@ class BtrProxyServer {
       );
       activePool = pool;
 
-      // CDN 自动竞速调度（只在启用且为 GET 请求时触发；后台异步进行，绝不阻塞起播）
-      if (cdnRaceEnabled && request.method == 'GET') {
+      // CDN 自动竞速调度（只在启用且为 GET 请求、且 URL 可安全换 host 为普通 UPOS 节点时触发）
+      if (cdnRaceEnabled &&
+          request.method == 'GET' &&
+          CdnPool.isSwappableUposUrl(targetUrl)) {
         if (!pool.hasRacerHint) {
-          if (racer.isFresh && racer.cached!.group == group) {
-            final cached = racer.cached!;
+          final cached = racer.cached;
+          if (cached != null && cached.group == group) {
             final ageSec =
                 (DateTime.now().millisecondsSinceEpoch - cached.measuredAtMs) ~/
                     1000;
@@ -838,7 +810,11 @@ class BtrProxyServer {
 
       // 任务 B：粘性单连接偏好命中（该视频多连接已判亏，直接单连接启动）
       // ⚠️ P1-5: 若本次请求正在尝试重接管，跳过粘性单连接拦截，允许真正走进多连接并发路径
-      if (!isRetakeoverAttempt && pool.hasStickySingleConnection && request.method == 'GET') {
+      // ⚠️ Akamai 拒绝开放式 Range，跳过单连接直连透传，保持在有界分块并发路径
+      if (!isRetakeoverAttempt &&
+          pool.hasStickySingleConnection &&
+          request.method == 'GET' &&
+          !CdnPool.isAkamaiUrl(targetUrl)) {
         BtrLog.log(
           '[BTR] 粘性单连接命中（该视频多连接已判亏，直接单连接启动）: '
           'host=${BtrLog.hostOf(targetUrl)}',
@@ -1067,8 +1043,8 @@ class BtrProxyServer {
         }
         final nextOffset = start + primerBytes.length;
 
-        // 保持已被验证的正确行为：成功获取 1 字节且已知总长度时，用 1 字节顶出响应头（206 精确区间）
-        if (primerBytes.isNotEmpty && resolvedTotal != null && resolvedTotal > 0) {
+        // 保持已被验证的正确行为：成功获取 1 字节且已知总长度（且 > start）时，用 1 字节顶出响应头（206 精确区间）
+        if (primerBytes.isNotEmpty && resolvedTotal != null && resolvedTotal > start) {
           final end = (requestedEnd ?? (resolvedTotal - 1)).clamp(
             start,
             resolvedTotal - 1,
@@ -1107,18 +1083,20 @@ class BtrProxyServer {
             '→ 用 ${primerBytes.length} 字节顶出响应头（206 精确区间 '
             'bytes=$start-$end/$resolvedTotal）: 节点=${BtrLog.hostOf(targetUrl)}',
           );
-          await _streamDirect(
-            clientRequest: request,
-            targetUrl: targetUrl,
-            token: token,
-            defaultHeaders: headers,
-            fromOffset: nextOffset,
-            endOffset: end,
-            onByteSent: onFirstBytesSent,
-            onSinkError: () => sinkErrored = true,
-            downloader: downloader,
-            pool: pool,
-          );
+          if (nextOffset <= end) {
+            await _streamDirect(
+              clientRequest: request,
+              targetUrl: targetUrl,
+              token: token,
+              defaultHeaders: headers,
+              fromOffset: nextOffset,
+              endOffset: end,
+              onByteSent: onFirstBytesSent,
+              onSinkError: () => sinkErrored = true,
+              downloader: downloader,
+              pool: pool,
+            );
+          }
           return; // 外层 finally 统一关闭
         }
 
@@ -1482,6 +1460,7 @@ class BtrProxyServer {
         }
       }
     } catch (e) {
+      final wasCancelled = token.isCancelled;
       requestError = e;
       token.cancel(e);
       BtrLog.log('BtrProxyServer request error: ${BtrLog.redact(e)}');
@@ -1489,7 +1468,7 @@ class BtrProxyServer {
           !sinkClosed &&
           !sinkErrored &&
           e is! CancellationException &&
-          !token.isCancelled &&
+          !wasCancelled &&
           _terminatedResponses[request.response] != true) {
         final waitMs = requestSw.elapsedMilliseconds;
         BtrLog.log('[BTR] 起播让路: 等待 ${waitMs}ms 异常(${BtrLog.redact(e)}) → 302 直链');
@@ -1538,6 +1517,10 @@ class BtrProxyServer {
     required CdnPool pool,
   }) {
     if (_inFlightRace != null) return;
+    if (!CdnPool.isSwappableUposUrl(sampleUrl)) {
+      BtrLog.log('[BTR] 竞速跳过: 当前节点不支持替换 host 为普通 UPOS 镜像 (${BtrLog.hostOf(sampleUrl)})');
+      return;
+    }
     if (racer.isBackoffActive) {
       BtrLog.log('[BTR] 竞速退避中: 跳过发起后台竞速');
       return;
@@ -1717,6 +1700,9 @@ class BtrProxyServer {
       lastSampleUrl = null;
       lastGroup = null;
       return const CdnRaceReraceResult.noSample();
+    }
+    if (!CdnPool.isSwappableUposUrl(sample)) {
+      return const CdnRaceReraceResult.noWinner();
     }
 
     final group = lastGroup ?? 'auto';
@@ -1904,20 +1890,35 @@ class BtrProxyServer {
       }
 
       if (clientRequest.method == 'HEAD') {
+        try {
+          await upstreamResp.drain<void>().timeout(const Duration(seconds: 2));
+        } catch (_) {
+          try {
+            upstreamReq.abort();
+          } catch (_) {}
+        }
         return;
       }
 
+      final isPartial = upstreamResp.statusCode == HttpStatus.partialContent;
       final parsedRange = RangeCore.parseRangeHeader(clientRange);
-      final baseOffset = parsedRange?.start ?? 0;
-      final endOffset = parsedRange?.end;
+      final baseOffset = isPartial ? (parsedRange?.start ?? 0) : 0;
+      int? effectiveEndOffset = isPartial ? parsedRange?.end : null;
 
       int? maxBytes;
-      final clStr = upstreamResp.headers.value(HttpHeaders.contentLengthHeader);
-      final cl = clStr != null ? int.tryParse(clStr) : null;
-      if (cl != null && cl >= 0) {
-        maxBytes = cl;
-      } else if (endOffset != null && endOffset >= baseOffset) {
-        maxBytes = endOffset - baseOffset + 1;
+      if (isPartial) {
+        final clStr =
+            upstreamResp.headers.value(HttpHeaders.contentLengthHeader);
+        final cl = clStr != null ? int.tryParse(clStr) : null;
+        if (cl != null && cl >= 0) {
+          maxBytes = cl;
+          if (effectiveEndOffset == null && cl > 0) {
+            effectiveEndOffset = baseOffset + cl - 1;
+          }
+        } else if (effectiveEndOffset != null &&
+            effectiveEndOffset >= baseOffset) {
+          maxBytes = effectiveEndOffset - baseOffset + 1;
+        }
       }
 
       await _streamBodyWithStallWatchdog(
@@ -1929,7 +1930,7 @@ class BtrProxyServer {
         initialReq: upstreamReq,
         initialResp: upstreamResp,
         baseOffset: baseOffset,
-        endOffset: endOffset,
+        endOffset: effectiveEndOffset,
         maxBytes: maxBytes,
         onByteSent: onByteSent,
         onSinkError: onSinkError,
@@ -2131,9 +2132,14 @@ class BtrProxyServer {
         upstreamReq.headers.set(k, v);
       });
       if (fromOffset != null) {
-        // P2-12: endOffset != null 时使用闭合 Range，避免上游连接无休止拉取
-        final rangeHeaderValue = (endOffset != null)
-            ? 'bytes=$fromOffset-$endOffset'
+        // P2-12: endOffset != null 时使用闭合 Range，避免上游连接无休止拉取；
+        // Akamai 拒绝开放式 Range，缺少 endOffset 时限定 4 MiB 上界。
+        final rangeEnd = endOffset ??
+            (CdnPool.isAkamaiHost(uri.host)
+                ? (fromOffset + 4 * 1024 * 1024 - 1)
+                : null);
+        final rangeHeaderValue = (rangeEnd != null)
+            ? 'bytes=$fromOffset-$rangeEnd'
             : 'bytes=$fromOffset-';
         upstreamReq.headers.set(HttpHeaders.rangeHeader, rangeHeaderValue);
       } else {
@@ -2323,7 +2329,8 @@ class BtrProxyServer {
 
         sub = currentResp.listen(
           (chunk) async {
-            resetStallTimer();
+            // 暂停上游读取准备写下游期间取消停滞计时器，避免播放器暂停或缓冲区满（demuxer-hysteresis-secs=5）误触发 4s 上游停滞看门狗
+            stallTimer?.cancel();
             stallWatch.reset();
             sub?.pause();
 
@@ -2341,8 +2348,10 @@ class BtrProxyServer {
                   }
                   return;
                 }
-                if (data.length > remaining) {
-                  data = data.sublist(0, remaining);
+                if (data.length >= remaining) {
+                  if (data.length > remaining) {
+                    data = data.sublist(0, remaining);
+                  }
                   earlyExit = true;
                 }
               }
@@ -2401,6 +2410,8 @@ class BtrProxyServer {
             } finally {
               if (!cancelledByUs && !isDone && !earlyExit) {
                 try {
+                  stallWatch.reset();
+                  resetStallTimer();
                   sub?.resume();
                 } catch (_) {}
               }
@@ -2466,6 +2477,9 @@ class BtrProxyServer {
         if (earlyExit) {
           break;
         }
+        if (maxBytes != null && written >= maxBytes) {
+          break;
+        }
 
         if (isStalled) {
           // 长视频在本轮已健康写出 ≥2MiB 后才断流，视为偶发抖动，重置连续停滞计数
@@ -2517,8 +2531,12 @@ class BtrProxyServer {
             newReq.headers.set(k, v);
           });
 
-          final String resumeRange = endOffset != null
-              ? 'bytes=$resumeOffset-$endOffset'
+          final resumeEnd = endOffset ??
+              (CdnPool.isAkamaiHost(uri.host)
+                  ? (resumeOffset + 4 * 1024 * 1024 - 1)
+                  : null);
+          final String resumeRange = resumeEnd != null
+              ? 'bytes=$resumeOffset-$resumeEnd'
               : 'bytes=$resumeOffset-';
           newReq.headers.set(HttpHeaders.rangeHeader, resumeRange);
 

@@ -415,9 +415,11 @@ class CdnRacer {
         targetHost = parts[0];
         targetPort = int.tryParse(parts[1]);
       }
+      // 当 host 未显式指定端口时，统一重置为协议默认端口，避免把 sampleUri 的非标端口（如 :4483）复制到普通镜像节点
+      final defaultPort = sampleUri.scheme == 'http' ? 80 : 443;
       final probeUri = sampleUri.replace(
         host: targetHost,
-        port: targetPort ?? (sampleUri.hasPort ? sampleUri.port : null),
+        port: targetPort ?? defaultPort,
       );
 
       // 第 1 步：尝试 64KB 标准探测
@@ -640,9 +642,9 @@ class CdnRacer {
     final fastest = results.first;
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    // 迟滞判断：若 cached 仍在 TTL 内且 新的最快有效速度 < cached.bytesPerSec × hysteresisFactor
+    // 迟滞判断：仅在同一分组的 cached 仍在 TTL 内且新最优未达迟滞门槛时保持现役
     final activeCached = cached;
-    if (!ignoreHysteresis && activeCached != null) {
+    if (!ignoreHysteresis && activeCached != null && activeCached.group == group) {
       final effectiveFastestBps =
           fastest.isEstimated ? fastest.bps * 0.6 : fastest.bps;
       if (effectiveFastestBps < activeCached.bytesPerSec * hysteresisFactor) {

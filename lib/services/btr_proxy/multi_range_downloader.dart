@@ -834,8 +834,8 @@ class MultiRangeDownloader {
               (piece.index >= currentHead && piece.index <= currentHead + 1);
 
           if (isCritical) {
-            // 3. Critical：耗时 ≥ 现有慢块阈值（用现有阈值变量，不要硬编码 1200ms）→ 无条件触发第二路对冲，跳过聚合判据
-            if (elapsedMs < slowThreshold.inMilliseconds) {
+            // 3. Critical：启动模式立即按 startupHedgeDelay 对冲；稳态耗时 ≥ 慢块阈值才无条件对冲
+            if (!startupMode && elapsedMs < slowThreshold.inMilliseconds) {
               deferredHedgeTimer?.cancel();
               deferredHedgeTimer = Timer(
                 Duration(milliseconds: slowThreshold.inMilliseconds - elapsedMs),
@@ -1173,6 +1173,7 @@ class MultiRangeDownloader {
       if (token.isCancelled) return null;
       HttpClientRequest? req;
       StreamSubscription<List<int>>? respSub;
+      var fullyDrained = false;
       final drainCompleter = Completer<void>();
       void onCancel() {
         try {
@@ -1196,7 +1197,11 @@ class MultiRangeDownloader {
         defaultHeaders.forEach((k, v) {
           req!.headers.set(k, v);
         });
-        if (rangeHeader != null) {
+        // Akamai 拒绝无 Range 或开放式 Range（bytes=N-），探测时改为有界 1 字节 Range
+        if (CdnPool.isAkamaiUrl(url) &&
+            (rangeHeader == null || rangeHeader.trim().endsWith('-'))) {
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+        } else if (rangeHeader != null) {
           req.headers.set(HttpHeaders.rangeHeader, rangeHeader);
         }
 
@@ -1208,6 +1213,7 @@ class MultiRangeDownloader {
             if (!drainCompleter.isCompleted) drainCompleter.complete();
           },
           onDone: () {
+            fullyDrained = true;
             if (!drainCompleter.isCompleted) drainCompleter.complete();
           },
           cancelOnError: true,
@@ -1243,6 +1249,11 @@ class MultiRangeDownloader {
           );
         }
       } catch (e) {
+        if (!fullyDrained) {
+          try {
+            req?.abort();
+          } catch (_) {}
+        }
         if (e is UpstreamHttpException) {
           lastHttpError = e;
           pool.failure(url, e, receivedBytes: 0, isAbort: false);
@@ -1255,6 +1266,11 @@ class MultiRangeDownloader {
         try {
           respSub?.cancel();
         } catch (_) {}
+        if (!fullyDrained) {
+          try {
+            req?.abort();
+          } catch (_) {}
+        }
         if (!drainCompleter.isCompleted) {
           drainCompleter.complete();
         }
@@ -1357,6 +1373,7 @@ class MultiRangeDownloader {
     _probeSemaphore.setLimit(RangeCore.startupProbeConcurrency);
     try {
       for (var batchIndex = 0; batchIndex < batches.length; batchIndex++) {
+        if (token.isCancelled) break;
         final elapsedMs = probeStopwatch.elapsedMilliseconds;
         final remainingMs =
             RangeCore.startupProbeTotalTimeout.inMilliseconds - elapsedMs;
@@ -1482,7 +1499,8 @@ class MultiRangeDownloader {
                 // 判定：测速超时或返回错误 -> 探速失败 ≠ 节点不可用，不盲目标记不可用
                 if (err is! RangeNotSupportedException &&
                     err is! TimeoutException) {
-                  pool.failure(url, err, isAbort: false);
+                  // attempt() 内部已记录过一次 pool.failure()，这里不再重复计分，
+                  // 避免单次瞬时探速失败累计 2 次击杀直接永久封禁健康节点。
                 }
               }
             }).whenComplete(() {
@@ -1541,6 +1559,8 @@ class MultiRangeDownloader {
         _probeSemaphore.setLimit(RangeCore.maxProbeConcurrency);
       }
     }
+
+    token.throwIfCancelled();
 
     // 按两组最快节点实测速度决策主候选池与兜底池
     // 按两组最快节点实测速度决策主候选池与兜底池。
@@ -2611,15 +2631,23 @@ class _SlidingWindowStreamer {
 
         final completer = Completer<void>();
         activeCompleter = completer;
+        Future<void>? inFlightWrite;
         void resetStallTimer() {
           stallTimer?.cancel();
-          stallTimer = Timer(RangeCore.stallTimeout, () {
+          stallTimer = Timer(RangeCore.stallTimeout, () async {
             try {
               subscription?.cancel();
             } catch (_) {}
             try {
               req?.abort();
             } catch (_) {}
+            // 等待正在进行的下游写入完成，避免重试与本地 flush() 并发冲突
+            final pending = inFlightWrite;
+            if (pending != null) {
+              try {
+                await pending;
+              } catch (_) {}
+            }
             if (!completer.isCompleted) {
               completer.completeError(
                 TimeoutException('降级单连接顺序透传停滞超时'),
@@ -2633,7 +2661,8 @@ class _SlidingWindowStreamer {
           subscription = resp.listen(
             (chunk) async {
               if (completer.isCompleted) return;
-              resetStallTimer();
+              // 暂停上游读取准备写下游期间取消停滞计时器，避免播放器暂停或缓冲区满的背压被误判为 CDN 停滞
+              stallTimer?.cancel();
               subscription?.pause();
               try {
                 token.throwIfCancelled();
@@ -2652,10 +2681,18 @@ class _SlidingWindowStreamer {
                 final toSend = bytes.lengthInBytes <= remaining
                     ? bytes
                     : bytes.sublist(0, remaining);
+                final writeFuture = onOrderedChunk(toSend);
+                inFlightWrite = writeFuture;
+                try {
+                  await writeFuture;
+                } finally {
+                  if (identical(inFlightWrite, writeFuture)) {
+                    inFlightWrite = null;
+                  }
+                }
                 currentStart += toSend.lengthInBytes;
                 intervalBytes += toSend.lengthInBytes;
                 attemptBytes += toSend.lengthInBytes;
-                await onOrderedChunk(toSend);
 
                 if (currentStart > end) {
                   stallTimer?.cancel();
@@ -2721,6 +2758,7 @@ class _SlidingWindowStreamer {
                 }
               } finally {
                 if (!switchedBack && !completer.isCompleted) {
+                  resetStallTimer();
                   subscription?.resume();
                 }
               }

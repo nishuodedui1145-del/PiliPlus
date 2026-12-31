@@ -570,11 +570,20 @@ class CdnPool {
       }
     }
     if (matchedUrl == null && originalUrls.isNotEmpty) {
-      try {
-        final donorUri = Uri.parse(originalUrls.first);
-        final defaultPort = donorUri.scheme == 'http' ? 80 : 443;
-        matchedUrl = donorUri.replace(host: host, port: defaultPort).toString();
-      } catch (_) {}
+      // 仅使用非 Akamai 且非中继（mcdn / /v1/resource/）的普通 UPOS 地址作为合成模版，
+      // 避免把 Akamai 或中继签名搬到普通镜像节点导致 403/404 污染候选池。
+      final donor = originalUrls.firstWhere(
+        isSwappableUposUrl,
+        orElse: () => '',
+      );
+      if (donor.isNotEmpty) {
+        try {
+          final donorUri = Uri.parse(donor);
+          final defaultPort = donorUri.scheme == 'http' ? 80 : 443;
+          matchedUrl =
+              donorUri.replace(host: host, port: defaultPort).toString();
+        } catch (_) {}
+      }
     }
 
     if (matchedUrl == null) return;
@@ -876,6 +885,28 @@ class CdnPool {
     }
   }
 
+  /// 是否为 P2P / 边缘缓存中继地址（mcdn 节点或 `/v1/resource/` 路径）。
+  /// 这类地址使用独立路径与签名，搬到普通 UPOS 镜像节点必然 403/404。
+  static bool isRelayUrl(String url) {
+    try {
+      final uri = Uri.parse(url);
+      final host = uri.host.toLowerCase();
+      final os = uri.queryParameters['os']?.toLowerCase();
+      return RegExp(r'(?:^|\.)mcdn\.', caseSensitive: false).hasMatch(host) ||
+          uri.path.toLowerCase().startsWith('/v1/resource/') ||
+          os == 'mcdn';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 是否为可安全替换 host 到普通 UPOS 镜像节点的模板地址。
+  static bool isSwappableUposUrl(String url) {
+    return !isAkamaiUrl(url) &&
+        !isRelayUrl(url) &&
+        RangeCore.isBilibiliMediaUrl(url);
+  }
+
   /// 初始化候选池：按大陆组、海外组、锚点候选分别构建，并生成全量 19 节点最低兜底池
   void _initCandidatePools() {
     final seenMainland = <String>{};
@@ -905,9 +936,9 @@ class CdnPool {
       addUrl(url);
     }
 
-    // 2. 寻找非 Akamai 的 donor 模版合成两组候选节点
+    // 2. 寻找非 Akamai 且非中继的 donor 模版合成两组候选节点
     final donor = originalUrls.firstWhere(
-      (u) => !isAkamaiUrl(u) && RangeCore.isBilibiliMediaUrl(u),
+      isSwappableUposUrl,
       orElse: () => '',
     );
 

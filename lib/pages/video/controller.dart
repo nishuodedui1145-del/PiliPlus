@@ -738,7 +738,7 @@ class VideoDetailController extends GetxController
     final DataSource dataSource;
     if (isFileSource) {
       dataSource = FileSource.fromEntry(entry);
-    } else if (Pref.btrEnabled) {
+    } else if (Pref.btrEnabled && !plPlayerController.onlyPlayAudio.value) {
       final canProxyVideo = videoUrl != null &&
           (videoUrl!.startsWith('http://') || videoUrl!.startsWith('https://'));
       final canProxyAudio = audioUrl != null &&
@@ -1324,7 +1324,6 @@ class VideoDetailController extends GetxController
     _toolbarAnimCtr = null;
     onShowSettingSheet = null;
     plPlayerController.removeSeekListener(_onPlayerSeek);
-    BtrProxyServer.instance.scheduleStop();
     super.onClose();
   }
 

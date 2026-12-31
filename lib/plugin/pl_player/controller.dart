@@ -32,6 +32,7 @@ import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/services/btr_proxy/proxy_server.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
@@ -942,8 +943,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (dataSource is NetworkSource &&
         !isLive &&
         VideoUtils.needsAkamaiBoundedRange(
-          dataSource.videoSource,
-          dataSource.audioSource,
+          _unwrapBtrProxyUrl(dataSource.videoSource),
+          dataSource.audioSource == null
+              ? null
+              : _unwrapBtrProxyUrl(dataSource.audioSource!),
           onlyAudio: onlyPlayAudio.value,
         )) {
       // Akamai 拒绝开放式 Range 请求，让 FFmpeg 以 4 MiB 有界分段拉流。
@@ -1764,6 +1767,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _videoController = null;
     _instance = null;
     videoPlayerServiceHandler?.clear();
+    BtrProxyServer.instance.scheduleStop();
+  }
+
+  static String _unwrapBtrProxyUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri != null && uri.host == '127.0.0.1' && uri.path == '/media') {
+      final raw = uri.queryParameters['u'];
+      if (raw != null && raw.isNotEmpty) {
+        return raw;
+      }
+    }
+    return url;
   }
 
   static void updatePlayCount() {
